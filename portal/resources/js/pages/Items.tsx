@@ -7,7 +7,7 @@ import { useAuth } from '../lib/auth';
 import { cn } from '../lib/cn';
 import { money, number } from '../lib/format';
 import {
-    Button, Card, EmptyState, Flash, Input, Modal, PageHeader, Pagination, Select, Switch,
+    Badge, Button, Card, EmptyState, Flash, Input, Modal, PageHeader, Pagination, Select, Switch,
 } from '../components/ui';
 import { DataTable, type Column } from '../components/ui/DataTable';
 import { TableSkeleton } from '../components/ui/States';
@@ -27,6 +27,7 @@ interface Item {
     is_low_stock: boolean;
     asset_value: number;
     is_active: boolean;
+    is_discontinued?: boolean;
 }
 
 interface Category { id: number; name: string }
@@ -113,6 +114,25 @@ export default function Items() {
         },
     });
 
+    const toggleDiscontinued = useMutation({
+        mutationFn: (item: Item) =>
+            apiPut(`/items/${item.id}`, { is_discontinued: !item.is_discontinued }),
+        onSuccess: (_res, item) => {
+            qc.invalidateQueries({ queryKey: ['items'] });
+            qc.invalidateQueries({ queryKey: ['forecast-summary'] });
+            qc.invalidateQueries({ queryKey: ['forecast-risks'] });
+            qc.invalidateQueries({ queryKey: ['forecast-recs'] });
+            qc.invalidateQueries({ queryKey: ['forecast-index'] });
+            qc.invalidateQueries({ queryKey: ['forecast-discontinued'] });
+            setFlash(
+                item.is_discontinued
+                    ? `${item.name} re-enabled for forecasting.`
+                    : `${item.name} marked discontinued and excluded from forecasting.`
+            );
+        },
+        onError: (e) => setError(errMsg(e)),
+    });
+
     const adjust = useMutation({
         mutationFn: (body: { type: string; quantity: string; reason: string }) =>
             apiPost(`/items/${adjusting!.id}/adjust`, body),
@@ -180,7 +200,10 @@ export default function Items() {
             key: true,
             cell: (item) => (
                 <span className="flex min-w-0 flex-col">
-                    <span className="truncate font-medium text-ink">{item.name}</span>
+                    <span className="flex items-center gap-2">
+                        <span className="truncate font-medium text-ink">{item.name}</span>
+                        {item.is_discontinued && <Badge tone="amber">discontinued</Badge>}
+                    </span>
                     {item.sku && <span className="sp-code">{item.sku}</span>}
                 </span>
             ),
@@ -196,6 +219,17 @@ export default function Items() {
             actions: true,
             cell: (item) => (
                 <span className="flex items-center justify-end gap-1">
+                    {(user?.role === 'manager' || user?.role === 'admin') && (
+                        <Button
+                            size="sm"
+                            variant="ghost"
+                            disabled={toggleDiscontinued.isPending}
+                            onClick={(e) => { e.stopPropagation(); toggleDiscontinued.mutate(item); }}
+                            aria-label={`${item.is_discontinued ? 'Re-enable' : 'Discontinue'} ${item.name} for forecasting`}
+                        >
+                            {item.is_discontinued ? 'Resume' : 'Discontinue'}
+                        </Button>
+                    )}
                     <Button
                         size="sm"
                         variant="ghost"

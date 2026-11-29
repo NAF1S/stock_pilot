@@ -95,9 +95,13 @@ class ProductController extends Controller
             'quantity_on_hand' => 'sometimes|numeric',
             'low_stock_threshold' => 'sometimes|numeric|min:0',
             'is_active' => 'sometimes|boolean',
+            'is_discontinued' => 'sometimes|boolean',
         ]);
 
         $product->fill($data)->save();
+        if ($product->is_discontinued) {
+            app(\App\Http\Controllers\Api\ForecastController::class)->purgeEntityForecasts($request->user()->organization_id, 'product', $product->id);
+        }
         $this->notifier->evaluateProduct($product->id, $request->user()->organization_id);
 
         return response()->json(['product' => $this->payload($product)]);
@@ -391,6 +395,7 @@ class ProductController extends Controller
             'has_recipe' => $product->hasRecipe(),
             'material_cost' => $product->materialCost(),
             'is_active' => $product->is_active,
+            'is_discontinued' => (bool) $product->is_discontinued,
             'synced_at' => $product->synced_at,
             'created_at' => $product->created_at,
         ];

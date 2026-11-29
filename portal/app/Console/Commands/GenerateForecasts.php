@@ -34,6 +34,7 @@ class GenerateForecasts extends Command
             // Evaluate Items (Raw materials)
             $items = Item::withoutGlobalScopes()
                 ->where('organization_id', $org->id)
+                ->where('is_discontinued', false)
                 ->whereNull('deleted_at')
                 ->get();
 

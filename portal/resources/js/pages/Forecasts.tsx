@@ -111,6 +111,16 @@ interface PipelineHealth {
     forecast_age_hours: number | null;
 }
 
+interface DiscontinuedEntity {
+    entity_type: 'item' | 'product';
+    entity_id: number;
+    entity_name: string;
+    entity_sku?: string | null;
+    entity_unit?: string;
+    current_stock: number;
+    is_discontinued: boolean;
+}
+
 type TabId = 'risks' | 'restock' | 'forecast' | 'engine';
 
 const isRunning = (run: ComputeRun | null) => run !== null && ['queued', 'running'].includes(run.status);
@@ -150,6 +160,25 @@ export default function Forecasts() {
         queryKey: ['forecast-pipeline'],
         queryFn: () => apiGet('/forecasts/pipeline'),
         refetchInterval: 60000,
+    });
+
+    const { data: discontinuedData } = useQuery<{ entities: DiscontinuedEntity[] }>({
+        queryKey: ['forecast-discontinued'],
+        queryFn: () => apiGet('/forecasts/discontinued'),
+    });
+
+    const discontinuedMutation = useMutation({
+        mutationFn: (payload: { entity_type: 'item' | 'product'; entity_id: number; is_discontinued: boolean }) =>
+            apiPost('/forecasts/discontinued', payload),
+        onSuccess: () => {
+            queryClient.invalidateQueries({ queryKey: ['forecast-summary'] });
+            queryClient.invalidateQueries({ queryKey: ['forecast-risks'] });
+            queryClient.invalidateQueries({ queryKey: ['forecast-recs'] });
+            queryClient.invalidateQueries({ queryKey: ['forecast-index'] });
+            queryClient.invalidateQueries({ queryKey: ['forecast-discontinued'] });
+            queryClient.invalidateQueries({ queryKey: ['items'] });
+            queryClient.invalidateQueries({ queryKey: ['products'] });
+        },
     });
 
     const { data: seriesData, isLoading: loadingSeries } = useQuery<{ forecasts: ForecastPoint[]; count: number }>({
@@ -322,6 +351,29 @@ export default function Forecasts() {
                 <Tooltip label={`calculated ${dateTime(r.calculated_at)}`}>
                     <Badge tone={riskTone(r.risk_level)}>{r.risk_level}</Badge>
                 </Tooltip>
+            ),
+        },
+        {
+            head: '',
+            align: 'end',
+            actions: true,
+            cell: (r) => (
+                <Button
+                    size="sm"
+                    variant="ghost"
+                    disabled={discontinuedMutation.isPending}
+                    onClick={(e) => {
+                        e.stopPropagation();
+                        discontinuedMutation.mutate({
+                            entity_type: r.entity_type,
+                            entity_id: r.entity_id,
+                            is_discontinued: true,
+                        });
+                    }}
+                    aria-label={`Exclude ${r.entity_name} as discontinued`}
+                >
+                    Discontinue
+                </Button>
             ),
         },
     ];
@@ -709,6 +761,55 @@ export default function Forecasts() {
                                                 }
                                             />
                                         )}
+                                    </div>
+                                </div>
+                            )}
+
+                            {(discontinuedData?.entities?.length ?? 0) > 0 && (
+                                <div className="mt-4 border-t border-line pt-4">
+                                    <div className="mb-2 flex items-center justify-between gap-2">
+                                        <div>
+                                            <h3 className="text-sm font-medium text-ink">
+                                                Discontinued ({discontinuedData!.entities.length})
+                                            </h3>
+                                            <p className="text-xs text-ink-subtle">
+                                                Excluded from forecast compute and stockout alerts.
+                                            </p>
+                                        </div>
+                                    </div>
+                                    <div className="divide-y divide-line border border-line">
+                                        {discontinuedData!.entities.map((entity) => (
+                                            <div
+                                                key={`${entity.entity_type}-${entity.entity_id}`}
+                                                className="flex flex-wrap items-center justify-between gap-3 px-3 py-2"
+                                            >
+                                                <div className="flex min-w-0 items-center gap-2">
+                                                    <Badge tone={entity.entity_type === 'item' ? 'purple' : 'blue'}>
+                                                        {entity.entity_type}
+                                                    </Badge>
+                                                    <span className="truncate text-sm font-medium text-ink">
+                                                        {entity.entity_name}
+                                                    </span>
+                                                    {entity.entity_sku && (
+                                                        <span className="sp-code text-xs">{entity.entity_sku}</span>
+                                                    )}
+                                                </div>
+                                                <Button
+                                                    size="sm"
+                                                    variant="secondary"
+                                                    disabled={discontinuedMutation.isPending}
+                                                    onClick={() =>
+                                                        discontinuedMutation.mutate({
+                                                            entity_type: entity.entity_type,
+                                                            entity_id: entity.entity_id,
+                                                            is_discontinued: false,
+                                                        })
+                                                    }
+                                                >
+                                                    Resume forecasting
+                                                </Button>
+                                            </div>
+                                        ))}
                                     </div>
                                 </div>
                             )}

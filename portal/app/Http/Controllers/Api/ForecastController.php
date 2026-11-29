@@ -20,15 +20,20 @@ class ForecastController extends Controller
      */
     public function summary(Request $request): JsonResponse
     {
-        $criticalCount = StockoutRisk::where('risk_level', 'critical')->count();
-        $warningCount = StockoutRisk::where('risk_level', 'warning')->count();
-        $healthyCount = StockoutRisk::where('risk_level', 'healthy')->count();
+        $orgId = $request->user()->organization_id;
+        $riskBase = $this->excludeDiscontinued(StockoutRisk::query(), $orgId);
 
-        $urgentRecommendations = RestockRecommendation::where('status', 'pending')
-            ->where('urgency', 'high')
-            ->count();
+        $criticalCount = (clone $riskBase)->where('risk_level', 'critical')->count();
+        $warningCount = (clone $riskBase)->where('risk_level', 'warning')->count();
+        $healthyCount = (clone $riskBase)->where('risk_level', 'healthy')->count();
 
-        $topRisks = StockoutRisk::orderByRaw("CASE risk_level WHEN 'critical' THEN 1 WHEN 'warning' THEN 2 ELSE 3 END")
+        $urgentRecommendations = $this->excludeDiscontinued(
+            RestockRecommendation::where('status', 'pending')->where('urgency', 'high'),
+            $orgId
+        )->count();
+
+        $topRisks = (clone $riskBase)
+            ->orderByRaw("CASE risk_level WHEN 'critical' THEN 1 WHEN 'warning' THEN 2 ELSE 3 END")
             ->orderBy('days_until_stockout', 'asc')
             ->take(5)
             ->get()
@@ -44,7 +49,7 @@ class ForecastController extends Controller
                 'urgent_recommendations' => $urgentRecommendations,
             ],
             'top_risks' => $topRisks,
-            'last_updated' => StockoutRisk::max('calculated_at'),
+            'last_updated' => (clone $riskBase)->max('calculated_at'),
         ]);
     }
 
@@ -53,7 +58,7 @@ class ForecastController extends Controller
      */
     public function risks(Request $request): JsonResponse
     {
-        $query = StockoutRisk::query();
+        $query = $this->excludeDiscontinued(StockoutRisk::query(), $request->user()->organization_id);
 
         if ($riskLevel = $request->input('risk_level')) {
             $query->where('risk_level', $riskLevel);
@@ -77,7 +82,10 @@ class ForecastController extends Controller
     public function recommendations(Request $request): JsonResponse
     {
         $status = $request->input('status', 'pending');
-        $recs = RestockRecommendation::where('status', $status)
+        $recs = $this->excludeDiscontinued(
+            RestockRecommendation::where('status', $status),
+            $request->user()->organization_id
+        )
             ->orderByRaw("CASE urgency WHEN 'high' THEN 1 WHEN 'medium' THEN 2 ELSE 3 END")
             ->orderBy('created_at', 'desc')
             ->get()
@@ -110,10 +118,12 @@ class ForecastController extends Controller
      */
     public function forecastIndex(Request $request): JsonResponse
     {
-        $rows = \Illuminate\Support\Facades\DB::table('sp_demand_forecasts')
+        $query = \Illuminate\Support\Facades\DB::table('sp_demand_forecasts')
             ->where('organization_id', $request->user()->organization_id)
             ->where('model_version', 'not like', 'baseline-%')
-            ->where('forecast_date', '>=', now()->toDateString())
+            ->where('forecast_date', '>=', now()->toDateString());
+
+        $rows = $this->excludeDiscontinued($query, $request->user()->organization_id)
             ->selectRaw(
                 'entity_type, entity_id, model_version,
                  count(*) as forecast_days,
@@ -319,6 +329,124 @@ class ForecastController extends Controller
             'risk_rows' => (int) ($risks?->risk_rows ?? 0),
             'checked_at' => now()->toIso8601String(),
         ]);
+    }
+
+    /**
+     * List items & products currently marked as discontinued (excluded from forecasting).
+     */
+    public function discontinued(Request $request): JsonResponse
+    {
+        $items = Item::where('is_discontinued', true)
+            ->orderBy('name')
+            ->get(['id', 'name', 'sku', 'unit', 'quantity_on_hand', 'is_discontinued'])
+            ->map(fn ($i) => [
+                'entity_type' => 'item',
+                'entity_id' => $i->id,
+                'entity_name' => $i->name,
+                'entity_sku' => $i->sku,
+                'entity_unit' => $i->unit ?? 'pcs',
+                'current_stock' => (float) $i->quantity_on_hand,
+                'is_discontinued' => true,
+            ]);
+
+        $products = Product::where('is_discontinued', true)
+            ->orderBy('name')
+            ->get(['id', 'name', 'sku', 'quantity_on_hand', 'is_discontinued'])
+            ->map(fn ($p) => [
+                'entity_type' => 'product',
+                'entity_id' => $p->id,
+                'entity_name' => $p->name,
+                'entity_sku' => $p->sku,
+                'entity_unit' => 'units',
+                'current_stock' => (float) $p->quantity_on_hand,
+                'is_discontinued' => true,
+            ]);
+
+        return response()->json([
+            'entities' => $items->concat($products)->values(),
+        ]);
+    }
+
+    /**
+     * Mark or unmark an item or product as discontinued for forecasting compute.
+     */
+    public function toggleDiscontinued(Request $request): JsonResponse
+    {
+        $data = $request->validate([
+            'entity_type' => 'required|in:item,product',
+            'entity_id' => 'required|integer',
+            'is_discontinued' => 'required|boolean',
+        ]);
+
+        $orgId = $request->user()->organization_id;
+        $entity = $data['entity_type'] === 'item'
+            ? Item::findOrFail($data['entity_id'])
+            : Product::findOrFail($data['entity_id']);
+
+        $entity->is_discontinued = (bool) $data['is_discontinued'];
+        $entity->save();
+
+        if ($entity->is_discontinued) {
+            $this->purgeEntityForecasts($orgId, $data['entity_type'], $entity->id);
+        }
+
+        return response()->json([
+            'entity_type' => $data['entity_type'],
+            'entity_id' => $entity->id,
+            'entity_name' => $entity->name,
+            'is_discontinued' => (bool) $entity->is_discontinued,
+        ]);
+    }
+
+    public function purgeEntityForecasts(int $orgId, string $entityType, int $entityId): void
+    {
+        DemandForecast::withoutGlobalScopes()
+            ->where('organization_id', $orgId)
+            ->where('entity_type', $entityType)
+            ->where('entity_id', $entityId)
+            ->delete();
+
+        StockoutRisk::withoutGlobalScopes()
+            ->where('organization_id', $orgId)
+            ->where('entity_type', $entityType)
+            ->where('entity_id', $entityId)
+            ->delete();
+
+        RestockRecommendation::withoutGlobalScopes()
+            ->where('organization_id', $orgId)
+            ->where('entity_type', $entityType)
+            ->where('entity_id', $entityId)
+            ->where('status', 'pending')
+            ->delete();
+    }
+
+    private function excludeDiscontinued($query, int $orgId)
+    {
+        $itemIds = Item::withoutGlobalScopes()
+            ->where('organization_id', $orgId)
+            ->where('is_discontinued', true)
+            ->pluck('id')
+            ->all();
+
+        $productIds = Product::withoutGlobalScopes()
+            ->where('organization_id', $orgId)
+            ->where('is_discontinued', true)
+            ->pluck('id')
+            ->all();
+
+        if ($itemIds !== []) {
+            $query->whereNot(function ($q) use ($itemIds) {
+                $q->where('entity_type', 'item')->whereIn('entity_id', $itemIds);
+            });
+        }
+
+        if ($productIds !== []) {
+            $query->whereNot(function ($q) use ($productIds) {
+                $q->where('entity_type', 'product')->whereIn('entity_id', $productIds);
+            });
+        }
+
+        return $query;
     }
 
     private function enrichEntity($model): array

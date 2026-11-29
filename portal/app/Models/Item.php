@@ -20,6 +20,7 @@ use Illuminate\Database\Eloquent\SoftDeletes;
     'quantity_reserved',
     'low_stock_threshold',
     'is_active',
+    'is_discontinued',
 ])]
 class Item extends \Illuminate\Database\Eloquent\Model
 {
@@ -35,6 +36,7 @@ class Item extends \Illuminate\Database\Eloquent\Model
             'cost_price' => 'float',
             'low_stock_threshold' => 'float',
             'is_active' => 'boolean',
+            'is_discontinued' => 'boolean',
         ];
     }
 

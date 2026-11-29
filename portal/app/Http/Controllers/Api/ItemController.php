@@ -108,9 +108,13 @@ class ItemController extends Controller
             'unit' => 'sometimes|string|max:32',
             'cost_price' => 'sometimes|numeric|min:0',
             'low_stock_threshold' => 'sometimes|nullable|numeric|min:0',
+            'is_discontinued' => 'sometimes|boolean',
         ]);
 
         $item->fill($data)->save();
+        if ($item->is_discontinued) {
+            app(\App\Http\Controllers\Api\ForecastController::class)->purgeEntityForecasts($request->user()->organization_id, 'item', $item->id);
+        }
         $this->notifier->evaluateItem($item->id, $request->user()->organization_id);
 
         return response()->json(['item' => $this->payload($item)]);
@@ -271,6 +275,7 @@ class ItemController extends Controller
             'is_low_stock' => $item->isLowStock(),
             'asset_value' => round($item->quantity_on_hand * $item->cost_price, 4),
             'is_active' => $item->is_active,
+            'is_discontinued' => (bool) $item->is_discontinued,
             'created_at' => $item->created_at,
         ];
     }

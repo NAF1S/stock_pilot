@@ -34,6 +34,7 @@ use Illuminate\Database\Eloquent\SoftDeletes;
     'payload',
     'synced_at',
     'is_active',
+    'is_discontinued',
 ])]
 class Product extends \Illuminate\Database\Eloquent\Model
 {
@@ -57,6 +58,7 @@ class Product extends \Illuminate\Database\Eloquent\Model
             'payload' => 'array',
             'synced_at' => 'datetime',
             'is_active' => 'boolean',
+            'is_discontinued' => 'boolean',
         ];
     }
 

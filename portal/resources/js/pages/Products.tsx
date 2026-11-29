@@ -30,6 +30,7 @@ interface Product {
     has_recipe: boolean;
     material_cost: number;
     is_active: boolean;
+    is_discontinued?: boolean;
 }
 
 interface BomLine {
@@ -92,6 +93,25 @@ export default function Products() {
         onSuccess: () => { qc.invalidateQueries({ queryKey: ['products'] }); setFlash('Product deleted.'); },
     });
 
+    const toggleDiscontinued = useMutation({
+        mutationFn: (product: Product) =>
+            apiPut(`/products/${product.id}`, { is_discontinued: !product.is_discontinued }),
+        onSuccess: (_res, product) => {
+            qc.invalidateQueries({ queryKey: ['products'] });
+            qc.invalidateQueries({ queryKey: ['forecast-summary'] });
+            qc.invalidateQueries({ queryKey: ['forecast-risks'] });
+            qc.invalidateQueries({ queryKey: ['forecast-recs'] });
+            qc.invalidateQueries({ queryKey: ['forecast-index'] });
+            qc.invalidateQueries({ queryKey: ['forecast-discontinued'] });
+            setFlash(
+                product.is_discontinued
+                    ? `${product.name} re-enabled for forecasting.`
+                    : `${product.name} marked discontinued and excluded from forecasting.`
+            );
+        },
+        onError: (e) => setFlash(errMsg(e)),
+    });
+
     const rows = data?.data ?? [];
     const active = rows.find((p) => p.id === selected?.id) ?? rows[0] ?? null;
     const productOptions = (productData?.data ?? []).filter((p) => p.id !== active?.id);
@@ -121,7 +141,10 @@ export default function Products() {
             key: true,
             cell: (p) => (
                 <span className="flex min-w-0 flex-col">
-                    <span className="truncate font-medium text-ink">{p.name}</span>
+                    <span className="flex items-center gap-2">
+                        <span className="truncate font-medium text-ink">{p.name}</span>
+                        {p.is_discontinued && <Badge tone="amber">discontinued</Badge>}
+                    </span>
                     {p.sku && <span className="sp-code">{p.sku}</span>}
                 </span>
             ),
@@ -157,6 +180,24 @@ export default function Products() {
                 return <span className="sp-code">{Math.round(((p.price - p.material_cost) / p.price) * 100)}%</span>;
             },
             align: 'end',
+        },
+        {
+            head: '',
+            align: 'end',
+            actions: true,
+            cell: (p) => (
+                (user?.role === 'manager' || user?.role === 'admin') ? (
+                    <Button
+                        size="sm"
+                        variant="ghost"
+                        disabled={toggleDiscontinued.isPending}
+                        onClick={(e) => { e.stopPropagation(); toggleDiscontinued.mutate(p); }}
+                        aria-label={`${p.is_discontinued ? 'Re-enable' : 'Discontinue'} ${p.name} for forecasting`}
+                    >
+                        {p.is_discontinued ? 'Resume' : 'Discontinue'}
+                    </Button>
+                ) : null
+            ),
         },
     ];
 
