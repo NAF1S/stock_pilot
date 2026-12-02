@@ -18,4 +18,18 @@ return [
     */
     'webhook_mode' => env('SP_WEBHOOK_MODE', 'sync'),
 
+    /*
+    |--------------------------------------------------------------------------
+    | Master admin
+    |--------------------------------------------------------------------------
+    |
+    | The only email allowed to sign into /admin. Checked independently of the
+    | sp_master_admins table, so a stray row there still cannot log in.
+    |
+    */
+    'master_email' => env('SP_MASTER_EMAIL', 'jubayernafim@gmail.com'),
+
+    /** How long a completed master 2FA stays valid before re-verification. */
+    'master_2fa_lifetime_minutes' => (int) env('SP_MASTER_2FA_LIFETIME', 720),
+
 ];

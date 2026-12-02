@@ -26,15 +26,24 @@ import Stores from './pages/Stores';
 import Settings from './pages/Settings';
 import Users from './pages/Users';
 import Forecasts from './pages/Forecasts';
+import OrgBlocked from './pages/OrgBlocked';
 
 const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: 1, refetchOnWindowFocus: false } },
 });
 
+/**
+ * Every product page is gated on the master approving the workspace. The API
+ * enforces this too — this only keeps a blocked user from seeing an empty app
+ * shell before the first 403 lands.
+ */
 function Protected() {
     const { user, loading } = useAuth();
     if (loading) return <FullPageSpinner />;
     if (!user) return <Navigate to="/login" replace />;
+    if (user.organization && user.organization.status && user.organization.status !== 'active') {
+        return <OrgBlocked />;
+    }
     return <AppLayout />;
 }
 

@@ -34,6 +34,8 @@ return Application::configure(basePath: dirname(__DIR__))
         $middleware->alias([
             'role' => \App\Http\Middleware\EnsureRole::class,
             'store.key' => \App\Http\Middleware\AuthenticateStoreKey::class,
+            'org.active' => \App\Http\Middleware\EnsureOrganizationActive::class,
+            'master.2fa' => \App\Http\Middleware\EnsureMasterTwoFactor::class,
         ]);
 
         // There is no server-rendered login page — the SPA owns /login. The

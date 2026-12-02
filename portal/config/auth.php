@@ -1,5 +1,6 @@
 <?php
 
+use App\Models\MasterAdmin;
 use App\Models\User;
 
 return [
@@ -42,6 +43,13 @@ return [
             'driver' => 'session',
             'provider' => 'users',
         ],
+
+        // Platform operators. Separate table + provider so a tenant session
+        // and a master session live in different keys of the same cookie.
+        'master' => [
+            'driver' => 'session',
+            'provider' => 'master_admins',
+        ],
     ],
 
     /*
@@ -65,6 +73,11 @@ return [
         'users' => [
             'driver' => 'eloquent',
             'model' => env('AUTH_MODEL', User::class),
+        ],
+
+        'master_admins' => [
+            'driver' => 'eloquent',
+            'model' => MasterAdmin::class,
         ],
 
         // 'users' => [

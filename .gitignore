@@ -47,6 +47,19 @@ portal/storage/*.key
 
 # Archives & build artifacts
 *.zip
+*.bundle
+.backups/
+
+# Database dumps — may contain password hashes, emails and encrypted secrets
+*.sql
+*.sql.gz
+scratch/*.sql
+
+# Captured browser sessions / auth state (contain live cookies)
+scratch/**/state.json
+scratch/**/storage-state.json
+scratch/**/.auth/
+**/cookies.json
 
 #Old database file
 hidehave_spdb.sql

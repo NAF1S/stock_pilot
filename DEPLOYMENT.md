@@ -315,6 +315,11 @@ Generate key, run migrations, and cache production config:
 ```bash
 php artisan key:generate --force
 php artisan migrate --force
+
+# Create the master admin for /admin (prompts for a password).
+# Re-run with --password to rotate it. Never commit the password.
+php artisan master:provision
+
 php artisan config:cache
 php artisan route:cache
 php artisan view:cache

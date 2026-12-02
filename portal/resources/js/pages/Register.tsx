@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
-import { Link, Navigate, useNavigate } from 'react-router-dom';
-import { Check } from 'lucide-react';
+import { Link, Navigate } from 'react-router-dom';
+import { Check, Clock } from 'lucide-react';
 import { useAuth } from '../lib/auth';
 import { errMsg } from '../lib/api';
 import { cn } from '../lib/cn';
@@ -40,7 +40,6 @@ const STRENGTH = [
 
 export default function Register() {
     const { register, user } = useAuth();
-    const navigate = useNavigate();
 
     const [form, setForm] = useState({
         name: '',
@@ -51,6 +50,7 @@ export default function Register() {
     });
     const [error, setError] = useState<string | null>(null);
     const [loading, setLoading] = useState(false);
+    const [pending, setPending] = useState<string | null>(null);
 
     const score = useMemo(() => passwordScore(form.password), [form.password]);
     const strength = STRENGTH[score];
@@ -65,7 +65,7 @@ export default function Register() {
         setLoading(true);
         setError(null);
         try {
-            await register({
+            const result = await register({
                 name: form.name,
                 email: form.email,
                 password: form.password,
@@ -73,13 +73,39 @@ export default function Register() {
                 currency: form.currency,
                 timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
             });
-            navigate('/app', { replace: true });
+            if (result.pending_approval) {
+                setPending(result.message ?? 'Your workspace is awaiting approval.');
+            }
         } catch (err) {
             setError(errMsg(err));
         } finally {
             setLoading(false);
         }
     };
+
+    if (pending) {
+        return (
+            <AuthLayout title="Workspace created" subtitle={`We have your request for ${form.organization_name}.`}>
+                <div className="border-2 border-line bg-surface p-5">
+                    <span className="grid size-10 place-items-center border-2 border-line-strong text-ink-muted">
+                        <Clock className="size-5" aria-hidden="true" />
+                    </span>
+                    <p className="mt-3 text-sm font-semibold text-ink">Awaiting approval</p>
+                    <p className="mt-1.5 text-sm text-ink-muted">{pending}</p>
+                    <p className="mt-3 text-xs text-ink-subtle">
+                        You can close this tab. Sign in at any time once we have approved{' '}
+                        {form.email ? <span className="font-medium text-ink">{form.email}</span> : 'your account'}.
+                    </p>
+                    <Link
+                        to="/login"
+                        className="mt-4 flex min-h-10 w-full items-center justify-center border-2 border-line-strong text-sm font-semibold text-ink hover:bg-surface-sunken"
+                    >
+                        Back to sign in
+                    </Link>
+                </div>
+            </AuthLayout>
+        );
+    }
 
     return (
         <AuthLayout

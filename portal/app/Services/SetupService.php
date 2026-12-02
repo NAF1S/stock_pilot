@@ -72,6 +72,10 @@ class SetupService
             'name' => $organizationName,
             'currency' => $currency,
             'timezone' => 'UTC',
+            // The first-run owner is the installer, so it is pre-approved.
+            'status' => Organization::STATUS_ACTIVE,
+            'approved_at' => now(),
+            'status_changed_at' => now(),
         ]);
 
         return User::create([

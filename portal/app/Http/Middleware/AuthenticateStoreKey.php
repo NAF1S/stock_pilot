@@ -2,6 +2,7 @@
 
 namespace App\Http\Middleware;
 
+use App\Models\Organization;
 use App\Models\StoreConnection;
 use Closure;
 use Illuminate\Http\Request;
@@ -43,6 +44,17 @@ class AuthenticateStoreKey
 
         if (! hash_equals($expected, (string) $signature)) {
             return response()->json(['error' => 'Invalid signature'], 401);
+        }
+
+        // A held or pending workspace must not keep mutating stock through a
+        // store that is still technically connected. The plugin retries on
+        // non-2xx, so nothing is lost while access is suspended.
+        $org = Organization::find($store->organization_id);
+        if (! $org?->isUsable()) {
+            return response()->json([
+                'error' => 'Organization is not active.',
+                'code' => 'org_'.($org->status ?? 'missing'),
+            ], 403);
         }
 
         $request->attributes->set('store', $store);

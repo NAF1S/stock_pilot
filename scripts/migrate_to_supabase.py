@@ -6,16 +6,17 @@ import subprocess
 
 def get_target_columns():
     """Query PostgreSQL schema for column types and nullable flags."""
+    # Credentials come from the environment only — never hardcode them here.
     cmd = [
         'psql',
-        '-h', 'aws-0-ap-southeast-1.pooler.supabase.com',
-        '-p', '5432',
-        '-U', 'REDACTED_DB_USERNAME',
-        '-d', 'postgres',
+        '-h', os.environ.get('DB_HOST', 'localhost'),
+        '-p', os.environ.get('DB_PORT', '5432'),
+        '-U', os.environ.get('DB_USERNAME', ''),
+        '-d', os.environ.get('DB_DATABASE', 'postgres'),
         '-t', '-A', '-F', '|',
         '-c', "SELECT table_name, column_name, data_type FROM information_schema.columns WHERE table_schema = 'public';"
     ]
-    env = dict(os.environ, PGPASSWORD='REDACTED_DB_PASSWORD')
+    env = dict(os.environ, PGPASSWORD=os.environ.get('DB_PASSWORD', ''))
     res = subprocess.run(cmd, env=env, capture_output=True, text=True, check=True)
     
     col_map = {}

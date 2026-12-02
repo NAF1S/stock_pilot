@@ -37,11 +37,12 @@ try:
 except ImportError:
     HAS_PROPHET = False
 
-DEFAULT_DB_HOST = "aws-0-ap-southeast-1.pooler.supabase.com"
-DEFAULT_DB_PORT = 5432
-DEFAULT_DB_NAME = "postgres"
-DEFAULT_DB_USER = "REDACTED_DB_USERNAME"
-DEFAULT_DB_PASS = "REDACTED_DB_PASSWORD"
+# Connection settings come from the environment only. Never hardcode credentials.
+DEFAULT_DB_HOST = os.getenv("DB_HOST", "localhost")
+DEFAULT_DB_PORT = os.getenv("DB_PORT", 5432)
+DEFAULT_DB_NAME = os.getenv("DB_DATABASE", "postgres")
+DEFAULT_DB_USER = os.getenv("DB_USERNAME", "")
+DEFAULT_DB_PASS = os.getenv("DB_PASSWORD", "")
 
 def get_connection(host=None, port=None, dbname=None, user=None, password=None):
     if psycopg2 is None:

@@ -16,6 +16,13 @@ npx tsc --noEmit
 finishing a change. The `@/*` → `resources/js/*` path alias exists in `tsconfig.json`, but existing code
 uses relative imports; match the surrounding file.
 
+**Two entry points.** `vite.config.js` builds `resources/js/app.tsx` (tenant SPA →
+`views/app.blade.php`) and `resources/js/admin.tsx` (master panel → `views/admin.blade.php`). Both are
+type-checked by the same `tsc` run. The admin bundle imports the shared `components/ui`, `lib/api`,
+`lib/format` and `lib/theme` rather than duplicating them, but owns its own `admin/lib/*` auth, status
+and layout — keep the two panels visually distinct (the master panel uses a `bg-plate` top bar, not the
+tenant's left rail).
+
 ## Data layer
 
 - [bootstrap.ts](bootstrap.ts) — the single axios instance: `withCredentials`, `withXSRFToken`,

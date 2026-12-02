@@ -2,11 +2,15 @@ import { createContext, useCallback, useContext, useEffect, useState } from 'rea
 import { apiGet, apiPost } from './api';
 import { getCsrfCookie } from '../bootstrap';
 
+export type OrgStatus = 'pending' | 'active' | 'on_hold' | 'cancelled';
+
 export interface OrgInfo {
     id: number;
     name: string;
     currency: string;
     timezone: string;
+    status?: OrgStatus;
+    status_reason?: string | null;
 }
 
 export interface AuthUser {
@@ -26,11 +30,16 @@ export interface RegisterData {
     timezone?: string;
 }
 
+export interface RegisterResult {
+    pending_approval?: boolean;
+    message?: string;
+}
+
 interface AuthContextValue {
     user: AuthUser | null;
     loading: boolean;
     login: (email: string, password: string) => Promise<void>;
-    register: (data: RegisterData) => Promise<void>;
+    register: (data: RegisterData) => Promise<RegisterResult>;
     logout: () => Promise<void>;
     refresh: () => Promise<void>;
 }
@@ -63,10 +72,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         setUser(me);
     }, []);
 
-    const register = useCallback(async (data: RegisterData) => {
+    const register = useCallback(async (data: RegisterData): Promise<RegisterResult> => {
         await getCsrfCookie();
-        const { user: me } = await apiPost<{ user: AuthUser }>('/auth/register', data);
-        setUser(me);
+        const result = await apiPost<{ pending_approval?: boolean; message?: string; user?: AuthUser }>(
+            '/auth/register',
+            data,
+        );
+        // A new workspace is pending approval, so there is no session to adopt.
+        if (result.user && !result.pending_approval) setUser(result.user);
+        return result;
     }, []);
 
     const logout = useCallback(async () => {

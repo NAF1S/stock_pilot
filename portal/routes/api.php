@@ -62,8 +62,11 @@ Route::middleware(['store.key'])->prefix('webhooks')->group(function () {
 |--------------------------------------------------------------------------
 | Authenticated SPA API (cookie session via Sanctum)
 |--------------------------------------------------------------------------
+| Every route here also requires an approved organization (`org.active`).
+| `auth/me` and `auth/logout` sit above this group so the SPA can always read
+| its own status and sign out even while blocked.
 */
-Route::middleware(['auth:sanctum'])->group(function () {
+Route::middleware(['auth:sanctum', 'org.active'])->group(function () {
 
     Route::get('dashboard', [DashboardController::class, 'index']);
 

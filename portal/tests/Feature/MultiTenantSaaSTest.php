@@ -26,17 +26,18 @@ class MultiTenantSaaSTest extends TestCase
         ]);
 
         $response->assertStatus(201);
+        $response->assertJsonPath('pending_approval', true);
         $response->assertJsonPath('user.name', 'Alice Merchant');
         $response->assertJsonPath('user.email', 'alice@store-alpha.com');
-        $response->assertJsonPath('user.role', 'admin');
         $response->assertJsonPath('user.organization.name', 'Store Alpha');
-        $response->assertJsonPath('user.organization.currency', 'USD');
 
-        $this->assertAuthenticated();
+        // A new workspace is pending: no session is created until a master approves.
+        $this->assertGuest();
 
         $this->assertDatabaseHas('sp_organizations', [
             'name' => 'Store Alpha',
             'currency' => 'USD',
+            'status' => Organization::STATUS_PENDING,
         ]);
 
         $this->assertDatabaseHas('sp_users', [
@@ -89,6 +90,7 @@ class MultiTenantSaaSTest extends TestCase
         ])->assertStatus(201);
 
         $userA = User::where('email', 'person_a@alpha.com')->firstOrFail();
+        $userA->organization->update(['status' => Organization::STATUS_ACTIVE]);
 
         // Tenant A creates an item
         $createA = $this->actingAs($userA)->postJson('/api/items', [
@@ -112,6 +114,7 @@ class MultiTenantSaaSTest extends TestCase
         ])->assertStatus(201);
 
         $userB = User::withoutGlobalScope('organization')->where('email', 'person_b@beta.com')->firstOrFail();
+        $userB->organization->update(['status' => Organization::STATUS_ACTIVE]);
 
         // Tenant B creates their item
         $createB = $this->actingAs($userB)->postJson('/api/items', [
@@ -220,6 +223,7 @@ class MultiTenantSaaSTest extends TestCase
         ])->assertStatus(201);
 
         $admin = User::where('email', 'alice@company.com')->firstOrFail();
+        $admin->organization->update(['status' => Organization::STATUS_ACTIVE]);
 
         // 1. Admin creates a staff member
         $createStaff = $this->actingAs($admin)->postJson('/api/users', [

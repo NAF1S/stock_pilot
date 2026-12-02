@@ -153,72 +153,26 @@ rm -f "$STAGING/storage/logs"/*.log
 find "$STAGING/storage/framework" -type f ! -name '.gitkeep' -delete
 rm -f "$STAGING/bootstrap/cache"/*.php
 
-# Pre-configure production .env
-PROD_KEY="base64:REDACTED_APP_KEY_PAYLOAD="
+# ---------------------------------------------------------------------------
+# NOTE: this script deliberately does NOT generate or ship a `.env`.
+#
+# The archive carries only `.env.example` (copied with the other root files
+# above). A bundled `.env` — even one with blank values — would overwrite the
+# server's working configuration the moment the archive is extracted. Credentials
+# live on the host only and are never committed, printed, or packaged.
+#
+# Never add real secrets (APP_KEY, DB_PASSWORD, MAIL_PASSWORD, API keys) to this
+# file or any other tracked file.
+# ---------------------------------------------------------------------------
 
-cat <<EOF > "$STAGING/.env"
-APP_NAME=StockPilot
-APP_ENV=production
-APP_KEY=$PROD_KEY
-APP_DEBUG=false
-APP_URL=https://apigateway.live
-
-APP_LOCALE=en
-APP_FALLBACK_LOCALE=en
-APP_FAKER_LOCALE=en_US
-
-APP_MAINTENANCE_DRIVER=file
-
-BCRYPT_ROUNDS=12
-
-LOG_CHANNEL=stack
-LOG_STACK=single
-LOG_DEPRECATIONS_CHANNEL=null
-LOG_LEVEL=error
-
-# Supabase Managed PostgreSQL
-DB_CONNECTION=pgsql
-DB_HOST=aws-0-ap-southeast-1.pooler.supabase.com
-DB_PORT=5432
-DB_DATABASE=postgres
-DB_USERNAME=REDACTED_DB_USERNAME
-DB_PASSWORD=REDACTED_DB_PASSWORD
-DB_SSLMODE=require
-
-# Sessions & Cookies
-SESSION_DRIVER=database
-SESSION_LIFETIME=120
-SESSION_ENCRYPT=false
-SESSION_PATH=/
-SESSION_DOMAIN=apigateway.live
-SESSION_SECURE_COOKIE=true
-
-# Queue & Cache
-QUEUE_CONNECTION=database
-CACHE_STORE=database
-BROADCAST_CONNECTION=log
-FILESYSTEM_DISK=local
-
-# Sync webhook execution (no supervisor worker required on shared hosting)
-SP_WEBHOOK_MODE=sync
-
-# Sanctum SPA Auth
-SANCTUM_STATEFUL_DOMAINS=apigateway.live
-
-# Mail (Resend SMTP)
-MAIL_MAILER=smtp
-MAIL_SCHEME=null
-MAIL_HOST=smtp.resend.com
-MAIL_PORT=587
-MAIL_USERNAME=resend
-MAIL_PASSWORD=REDACTED_RESEND_API_KEY
-MAIL_ENCRYPTION=tls
-MAIL_FROM_ADDRESS="stockpilot@apigateway.live"
-MAIL_FROM_NAME="\${APP_NAME}"
-EOF
-
-# Copy production .env to .env.example inside archive as well
-cp "$STAGING/.env" "$STAGING/.env.example"
+# `composer install` boots Artisan, and AppServiceProvider::ensureAppKey()
+# writes a freshly generated key into .env.example when no .env exists. Shipping
+# that key would give every fresh install the same APP_KEY, so blank it again.
+if [ -f "$STAGING/.env.example" ]; then
+    tmp_env="$(mktemp)"
+    sed 's|^APP_KEY=.*|APP_KEY=|' "$STAGING/.env.example" > "$tmp_env"
+    mv "$tmp_env" "$STAGING/.env.example"
+fi
 
 # Normalize permissions for web server (directories 755, files 644)
 find "$STAGING" -type d -exec chmod 755 {} +
@@ -259,7 +213,9 @@ echo "  Size     : $SIZE"
 echo "=========================================================="
 echo "Deployment steps on remote host:"
 echo "  1. Upload and extract '$OUT' to your web root."
+echo "     This archive contains NO .env — an existing server .env is left untouched."
 echo "  2. Ensure your web server document root points to: portal/public"
 echo "  3. In cPanel -> Select PHP Version -> Extensions, ensure 'pdo_pgsql' is enabled."
-echo "  4. Visit https://apigateway.live — database is already live on Supabase!"
+echo "  4. Fresh install only: copy .env.example to .env and fill in the DB and mail"
+echo "     credentials, then run 'php artisan key:generate' and 'php artisan master:provision'."
 echo ""

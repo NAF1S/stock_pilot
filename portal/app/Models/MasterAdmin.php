@@ -1,0 +1,40 @@
+<?php
+
+namespace App\Models;
+
+use Illuminate\Database\Eloquent\Attributes\Fillable;
+use Illuminate\Database\Eloquent\Attributes\Hidden;
+use Illuminate\Foundation\Auth\User as Authenticatable;
+
+/**
+ * A platform operator. Deliberately a separate table and auth guard from
+ * App\Models\User so no tenant — not even an organization admin — can ever
+ * escalate into the master control plane.
+ */
+#[Fillable([
+    'name',
+    'email',
+    'password',
+    'is_active',
+    'last_login_at',
+])]
+#[Hidden(['password', 'remember_token'])]
+class MasterAdmin extends Authenticatable
+{
+    /** @var string */
+    protected $table = 'sp_master_admins';
+
+    protected function casts(): array
+    {
+        return [
+            'password' => 'hashed',
+            'is_active' => 'boolean',
+            'last_login_at' => 'datetime',
+        ];
+    }
+
+    public function isActive(): bool
+    {
+        return $this->is_active;
+    }
+}

@@ -11,7 +11,12 @@ holds the scheduler. See [../app/Http/AGENTS.md](../app/Http/AGENTS.md) for cont
 | `setup/*` | none | Self-install wizard. Must stay reachable on an empty/unconfigured database |
 | `auth/*` | none (`auth:sanctum` on `me` / `logout`) | Cookie-session register/login/logout and the password reset link |
 | `webhooks/*` | `store.key` (`+ throttle:120,1` on `orders` and `products`) | Plugin-facing; authenticated by HMAC in `AuthenticateStoreKey` |
-| everything else | `auth:sanctum` | The SPA API |
+| everything else | `auth:sanctum` + `org.active` | The SPA API |
+
+`api/admin/*` is **not** in `api.php` — it lives in [../web.php](../web.php) on the `web` group,
+because the master panel is a same-origin session app rather than a Sanctum token client (Sanctum
+only starts a session for requests it recognises as stateful). It is guarded by `auth:master` +
+`master.2fa`. See [../app/Http/AGENTS.md](../app/Http/AGENTS.md).
 
 Route areas under `auth:sanctum`: `dashboard`, `users` (admin only), `items`, `categories`,
 `products` (+ `bom`, `cost-summary`, `validate`), `orders` (incl. `bulk`, `recompute`, `reprocess`,
@@ -25,6 +30,11 @@ Role checks are per-route middleware using the `role` alias registered in `boots
 - reads that staff may do → no role middleware,
 - writes → `->middleware('role:manager,admin')`,
 - deletes and user/store management → `->middleware('role:admin')`.
+
+Every route under the authenticated SPA group also carries `org.active`
+(`EnsureOrganizationActive`), which 403s with `{code: 'org_pending'|'org_on_hold'|'org_cancelled'}`
+unless the tenant's organization has been approved by a master. `auth/me` and `auth/logout` sit
+outside that group so a blocked tenant can always read its own status and sign out.
 
 `EnsureRole` aborts 401 (no user) or 403 (wrong role). The SPA also hides controls by role, but the API
 must enforce independently — always add the matching `role:` middleware to a new write/delete route.

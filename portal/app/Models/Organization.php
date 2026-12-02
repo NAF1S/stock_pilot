@@ -7,6 +7,11 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 
 #[Fillable([
     'name',
+    'status',
+    'status_reason',
+    'status_changed_at',
+    'approved_at',
+    'cancelled_at',
     'currency',
     'timezone',
     'low_stock_email',
@@ -14,12 +19,46 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 ])]
 class Organization extends \Illuminate\Database\Eloquent\Model
 {
+    public const STATUS_PENDING = 'pending';
+
+    public const STATUS_ACTIVE = 'active';
+
+    public const STATUS_ON_HOLD = 'on_hold';
+
+    public const STATUS_CANCELLED = 'cancelled';
+
+    public const STATUSES = [
+        self::STATUS_PENDING,
+        self::STATUS_ACTIVE,
+        self::STATUS_ON_HOLD,
+        self::STATUS_CANCELLED,
+    ];
+
     protected $table = 'sp_organizations';
+
+    /**
+     * Default new organizations to active.
+     *
+     * The database default is `pending` (the safe floor for a raw insert), but
+     * the only path allowed to create an unapproved organization is public
+     * self-registration, which passes `pending` explicitly. Everything else —
+     * the first-run installer, seeders, factories and tests — has always meant
+     * "an existing, working workspace", which is the same rule the status
+     * migration's backfill applies.
+     *
+     * @var array<string, mixed>
+     */
+    protected $attributes = [
+        'status' => self::STATUS_ACTIVE,
+    ];
 
     protected function casts(): array
     {
         return [
             'settings' => 'array',
+            'status_changed_at' => 'datetime',
+            'approved_at' => 'datetime',
+            'cancelled_at' => 'datetime',
         ];
     }
 
@@ -33,8 +72,32 @@ class Organization extends \Illuminate\Database\Eloquent\Model
         return $this->hasMany(Item::class);
     }
 
+    public function products(): HasMany
+    {
+        return $this->hasMany(Product::class);
+    }
+
+    public function orders(): HasMany
+    {
+        return $this->hasMany(Order::class);
+    }
+
     public function stores(): HasMany
     {
         return $this->hasMany(StoreConnection::class);
+    }
+
+    public function isActive(): bool
+    {
+        return $this->status === self::STATUS_ACTIVE;
+    }
+
+    /**
+     * The single source of truth for whether this tenant may use the product.
+     * Only an approved (active) organization gets through any access gate.
+     */
+    public function isUsable(): bool
+    {
+        return $this->isActive();
     }
 }

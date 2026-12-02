@@ -369,6 +369,8 @@ Key configuration variables in `portal/.env`:
 | `DB_USERNAME` | `root` | Database user. |
 | `DB_PASSWORD` | *(empty)* | Database password. |
 | `SP_WEBHOOK_MODE` | `sync` | Webhook ingestion mode: `sync` (inline execution, zero-queue worker setup) or `queue` (dispatches to queue worker). |
+| `SP_MASTER_EMAIL` | `jubayernafim@gmail.com` | The only address allowed to sign into `/admin`. |
+| `SP_MASTER_2FA_LIFETIME` | `720` | Minutes a completed master two-factor check stays valid. |
 | `SESSION_DRIVER` | `database` | Session storage driver. |
 | `SESSION_DOMAIN` | `null` | Domain scope for session cookies (e.g. `inventory.yourdomain.com`). |
 | `SESSION_SECURE_COOKIE` | `false` | Set to `true` when running on HTTPS. |
@@ -414,6 +416,39 @@ The `AutoMigrate` middleware runs automatically during web requests:
 ---
 
 ## Running the App & Background Workers
+
+### Master Admin Panel
+
+The platform control plane lives at **`/admin`** (production: `https://apigateway.live/admin`).
+It is a separate React bundle on its own `master` auth guard, so tenant users never load it and
+no tenant account — not even an organization admin — can reach it.
+
+**Two-step sign-in.** Step 1 is email + password. Step 2 is a 6-digit code emailed to the master
+address (10-minute expiry, single use, 5 attempts). The password step alone never creates a session.
+Only `SP_MASTER_EMAIL` can sign in; a row in `sp_master_admins` with any other address is useless.
+
+Provision the account once after deploying (the password is never committed or built into a bundle):
+
+```bash
+php artisan master:provision                              # prompts, defaults to SP_MASTER_EMAIL
+php artisan master:provision --password='a-new-password'  # rotate / create non-interactively
+```
+
+**Workspace statuses.** Every organization carries a `status` that gates *all* product access:
+
+| Status | What it means | Tenant experience |
+|---|---|---|
+| `pending` | Just self-registered, unreviewed | Waiting screen; login refused; API `403 org_pending` |
+| `active` | Approved | Full product access |
+| `on_hold` | Suspended (usually unpaid) | Signed out instantly; login refused with the reason |
+| `cancelled` | Terminated | Signed out; login refused; can be reactivated |
+
+Changing a status away from `active` deletes the organization's session rows and API tokens in the
+same request, so a hold takes effect immediately rather than when the session expires. Webhooks
+from a non-active workspace are rejected too, so a connected store cannot keep moving stock.
+
+The dashboard reports per-workspace usage — users, connected shops, items, products, orders and
+30-day orders — which is the data to size a bill against.
 
 ### Webhook Ingestion Modes
 

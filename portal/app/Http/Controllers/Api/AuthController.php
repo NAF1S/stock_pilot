@@ -41,6 +41,8 @@ class AuthController extends Controller
                 'name' => $data['organization_name'],
                 'currency' => $currency,
                 'timezone' => $data['timezone'] ?? 'UTC',
+                // Nothing is usable until a master approves it.
+                'status' => Organization::STATUS_PENDING,
             ]);
 
             $settings = app(SettingService::class);
@@ -57,16 +59,17 @@ class AuthController extends Controller
             ]);
         });
 
-        if ($request->hasSession()) {
-            $request->session()->regenerate();
-        }
-
-        $user->last_login_at = now();
-        $user->save();
-
-        Auth::guard('web')->login($user);
-
-        return response()->json(['user' => $this->userPayload($user)], 201);
+        // Deliberately NOT signed in: a pending workspace cannot use the
+        // product, so handing out a session would only bounce off `org.active`.
+        return response()->json([
+            'pending_approval' => true,
+            'message' => 'Your workspace is awaiting approval. We will email you once it is active.',
+            'user' => [
+                'name' => $user->name,
+                'email' => $user->email,
+                'organization' => $user->organization?->only(['id', 'name', 'status', 'status_reason']),
+            ],
+        ], 201);
     }
 
     public function login(Request $request): JsonResponse
@@ -80,6 +83,17 @@ class AuthController extends Controller
 
         if (! $user || ! $user->is_active || ! Hash::check($data['password'], $user->password)) {
             return response()->json(['message' => 'Invalid credentials or inactive account.'], 422);
+        }
+
+        // Blocked at the door, not after a session is minted: a pending, held
+        // or cancelled workspace must never get a working session.
+        $org = $user->organization;
+        if ($org && ! $org->isUsable()) {
+            return response()->json([
+                'message' => $this->statusMessage($org->status),
+                'code' => 'org_'.$org->status,
+                'reason' => $org->status_reason,
+            ], 403);
         }
 
         if ($request->hasSession()) {
@@ -200,7 +214,19 @@ class AuthController extends Controller
             'name' => $user->name,
             'email' => $user->email,
             'role' => $user->role,
-            'organization' => $user->organization?->only(['id', 'name', 'currency', 'timezone']),
+            'organization' => $user->organization?->only([
+                'id', 'name', 'currency', 'timezone', 'status', 'status_reason',
+            ]),
         ];
+    }
+
+    private function statusMessage(string $status): string
+    {
+        return match ($status) {
+            Organization::STATUS_PENDING => 'Your workspace is awaiting approval from our team.',
+            Organization::STATUS_ON_HOLD => 'Your workspace is on hold. Please contact us to restore access.',
+            Organization::STATUS_CANCELLED => 'Your subscription has been cancelled.',
+            default => 'This workspace is not active.',
+        };
     }
 }
