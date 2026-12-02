@@ -13,16 +13,29 @@ use Symfony\Component\HttpFoundation\Response;
  * Logging in with a password only creates a challenge; only a correct emailed
  * code stamps `master_2fa_at` into the session. Anything older than the
  * configured lifetime forces a fresh second factor.
+ *
+ * It also rejects sessions established before the master's credentials last
+ * changed. That check is what makes a password reset revoke every other
+ * master session on every session driver — the database rows are deleted too,
+ * but file/cookie/redis sessions can only be invalidated this way.
  */
 class EnsureMasterTwoFactor
 {
     public function handle(Request $request, Closure $next): Response
     {
-        $verifiedAt = (int) $request->session()->get('master_2fa_at', 0);
+        $session = $request->session();
+
+        $stamp = (int) $session->get('master_2fa_at', 0);
         $lifetime = (int) config('stockpilot.master_2fa_lifetime_minutes', 720) * 60;
 
-        if ($verifiedAt === 0 || (time() - $verifiedAt) > $lifetime) {
+        $admin = Auth::guard('master')->user();
+
+        $stale = $admin && $admin->rejectsSessionStamp($stamp);
+        $expired = $stamp === 0 || (time() - $stamp) > $lifetime;
+
+        if ($stale || $expired) {
             Auth::guard('master')->logout();
+            $session->forget('master_2fa_at');
 
             return response()->json([
                 'error' => 'Second-factor verification required.',

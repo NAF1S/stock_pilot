@@ -3,26 +3,33 @@
 namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
-use App\Mail\MasterLoginCode;
 use App\Models\MasterActivity;
 use App\Models\MasterAdmin;
 use App\Models\MasterLoginChallenge;
+use App\Services\Admin\MasterChallengeService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Hash;
-use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Str;
+use Illuminate\Validation\Rules\Password;
 
 /**
- * Two-step master sign-in.
+ * Two-step master sign-in, plus the emailed-code password reset.
  *
- * Step 1 checks the password and emails a six-digit code — it deliberately
+ * Step 1 of sign-in checks the password and emails a code — it deliberately
  * does NOT create a session. Step 2 exchanges the code for a session. Neither
  * step alone is enough, so a stolen password cannot reach the panel.
+ *
+ * Reset runs on the same primitive with a different `purpose`, so a sign-in
+ * code and a reset code can never be swapped for one another.
  */
 class AuthController extends Controller
 {
+    public function __construct(private MasterChallengeService $challenges)
+    {
+    }
+
     public function login(Request $request): JsonResponse
     {
         $data = $request->validate([
@@ -30,41 +37,15 @@ class AuthController extends Controller
             'password' => 'required|string',
         ]);
 
-        // Independent gate: even a row in sp_master_admins with the right
-        // password is useless unless the email is the configured master.
-        $masterEmail = (string) config('stockpilot.master_email');
-        if (Str::lower($data['email']) !== Str::lower($masterEmail)) {
-            return response()->json(['error' => 'Invalid credentials.'], 422);
-        }
-
-        $admin = MasterAdmin::where('email', $masterEmail)->first();
+        $admin = $this->masterFor($data['email']);
 
         if (! $admin || ! $admin->is_active || ! Hash::check($data['password'], $admin->password)) {
             return response()->json(['error' => 'Invalid credentials.'], 422);
         }
 
-        $code = str_pad((string) random_int(0, 999999), 6, '0', STR_PAD_LEFT);
+        $challenge = $this->challenges->sendLoginCode($admin, $request);
 
-        // Any earlier live challenge for this admin is superseded.
-        MasterLoginChallenge::where('master_admin_id', $admin->id)
-            ->whereNull('consumed_at')
-            ->delete();
-
-        $challenge = MasterLoginChallenge::create([
-            'master_admin_id' => $admin->id,
-            'code_hash' => Hash::make($code),
-            'expires_at' => now()->addMinutes(MasterLoginChallenge::TTL_MINUTES),
-            'ip' => $request->ip(),
-            'user_agent' => Str::limit((string) $request->userAgent(), 255),
-        ]);
-
-        try {
-            Mail::to($admin->email)->send(new MasterLoginCode($code, MasterLoginChallenge::TTL_MINUTES));
-        } catch (\Throwable $e) {
-            // Never leave a challenge the operator cannot see the code for.
-            $challenge->delete();
-            report($e);
-
+        if (! $challenge) {
             return response()->json([
                 'error' => 'Could not send the verification code. Try again shortly.',
                 'code' => 'mail_unavailable',
@@ -85,38 +66,17 @@ class AuthController extends Controller
             'code' => 'required|string|size:6',
         ]);
 
-        $challenge = MasterLoginChallenge::find($data['challenge_id']);
+        $result = $this->challenges->verify(
+            (int) $data['challenge_id'],
+            $data['code'],
+            MasterLoginChallenge::PURPOSE_LOGIN,
+        );
 
-        if (! $challenge) {
-            return response()->json(['error' => 'This sign-in attempt has expired. Start again.'], 422);
+        if (! $result['ok']) {
+            return $this->challengeError($result);
         }
 
-        if ($challenge->isConsumed()) {
-            return response()->json(['error' => 'This code has already been used.'], 422);
-        }
-
-        if ($challenge->isExpired()) {
-            return response()->json(['error' => 'This code has expired. Request a new one.'], 422);
-        }
-
-        if ($challenge->isExhausted()) {
-            return response()->json([
-                'error' => 'Too many incorrect attempts. Start the sign-in again.',
-                'code' => 'too_many_attempts',
-            ], 422);
-        }
-
-        if (! Hash::check($data['code'], $challenge->code_hash)) {
-            $challenge->increment('attempts');
-
-            $remaining = max(0, MasterLoginChallenge::MAX_ATTEMPTS - $challenge->attempts);
-
-            return response()->json([
-                'error' => 'That code is not correct.',
-                'attempts_remaining' => $remaining,
-            ], 422);
-        }
-
+        $challenge = $result['challenge'];
         $challenge->consumed_at = now();
         $challenge->save();
 
@@ -146,6 +106,115 @@ class AuthController extends Controller
         return response()->json(['master' => $this->payload($admin)]);
     }
 
+    /**
+     * Step 1 of reset: email a code.
+     *
+     * Always answers with the same body whether or not the address is the
+     * master's, and never returns a challenge id — so this endpoint cannot be
+     * used to discover the master email or confirm an account exists. The
+     * reset call identifies the challenge by email + code instead.
+     */
+    public function forgot(Request $request): JsonResponse
+    {
+        $data = $request->validate([
+            'email' => 'required|email',
+        ]);
+
+        $generic = [
+            'ok' => true,
+            'message' => 'If that address belongs to the master account, a reset code is on its way.',
+        ];
+
+        $admin = $this->masterFor($data['email']);
+
+        if (! $admin || ! $admin->is_active) {
+            return response()->json($generic);
+        }
+
+        $challenge = $this->challenges->sendResetCode($admin, $request);
+
+        // On a delivery failure we still report generically (no account
+        // enumeration), but flag it so the SPA can point the operator at the
+        // command-line fallback instead of waiting for an email that is not
+        // coming.
+        if (! $challenge) {
+            return response()->json($generic + ['mail_failed' => true]);
+        }
+
+        return response()->json($generic);
+    }
+
+    /**
+     * Step 2 of reset: verify the code and set a new password.
+     *
+     * The challenge is located by email + code rather than by an id handed out
+     * earlier, which keeps `forgot` from revealing whether an account exists.
+     */
+    public function reset(Request $request): JsonResponse
+    {
+        $data = $request->validate([
+            'email' => 'required|email',
+            'code' => 'required|string|size:6',
+            'password' => [
+                'required',
+                'string',
+                'confirmed',
+                Password::min(12)->letters()->mixedCase()->numbers()->symbols()->uncompromised(),
+            ],
+        ]);
+
+        $admin = $this->masterFor($data['email']);
+
+        // One indistinguishable answer for "no such account" and "no live
+        // challenge", so this endpoint leaks nothing either.
+        $rejected = response()->json([
+            'error' => 'That code is not correct or has expired.',
+            'code' => 'invalid_code',
+        ], 422);
+
+        if (! $admin || ! $admin->is_active) {
+            return $rejected;
+        }
+
+        $challenge = $this->challenges->latestUsable($admin, MasterLoginChallenge::PURPOSE_RESET);
+
+        if (! $challenge) {
+            return $rejected;
+        }
+
+        $result = $this->challenges->verifyChallenge($challenge, $data['code']);
+
+        if (! $result['ok']) {
+            return $this->challengeError($result);
+        }
+
+        // Burn the code before changing anything so a replayed request cannot
+        // slip a second password change in.
+        $challenge->consumed_at = now();
+        $challenge->save();
+
+        $this->challenges->changePassword($admin, $data['password'], $request);
+
+        // Any other outstanding reset codes for this admin are now pointless.
+        MasterLoginChallenge::query()
+            ->where('master_admin_id', $admin->id)
+            ->where('purpose', MasterLoginChallenge::PURPOSE_RESET)
+            ->whereNull('consumed_at')
+            ->delete();
+
+        // The change invalidated every master session, so this request's own
+        // guard state is no longer trustworthy. Start clean.
+        Auth::guard('master')->logout();
+        $request->session()->forget('master_2fa_at');
+        $request->session()->invalidate();
+        $request->session()->regenerateToken();
+
+        return response()->json([
+            'ok' => true,
+            'message' => 'Password updated. Sign in with your new password.',
+        ]);
+    }
+
     public function me(Request $request): JsonResponse
     {
         return response()->json(['master' => $this->payload($request->user('master'))]);
@@ -162,6 +231,45 @@ class AuthController extends Controller
         }
 
         return response()->json(['ok' => true]);
+    }
+
+    /**
+     * Resolve the configured master by email.
+     *
+     * The email must equal the configured master address AND exist in the
+     * table. Checking the config first means a stray row is useless even if
+     * its password is guessed.
+     */
+    private function masterFor(string $email): ?MasterAdmin
+    {
+        $masterEmail = (string) config('stockpilot.master_email');
+
+        if (Str::lower($email) !== Str::lower($masterEmail)) {
+            return null;
+        }
+
+        return MasterAdmin::where('email', $masterEmail)->first();
+    }
+
+    private function challengeError(array $result): JsonResponse
+    {
+        $reason = $result['reason'];
+
+        $messages = [
+            'invalid' => 'This request is not valid. Start again.',
+            'used' => 'This code has already been used.',
+            'expired' => 'This code has expired. Request a new one.',
+            'too_many_attempts' => 'Too many incorrect attempts. Start again.',
+            'wrong_code' => 'That code is not correct.',
+        ];
+
+        $status = in_array($reason, ['invalid', 'used', 'expired'], true) ? 422 : 422;
+
+        return response()->json([
+            'error' => $messages[$reason] ?? 'This code cannot be used.',
+            'code' => $reason,
+            'attempts_remaining' => $result['attempts_remaining'] ?? null,
+        ], $status);
     }
 
     private function payload(MasterAdmin $admin): array

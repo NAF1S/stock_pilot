@@ -27,6 +27,13 @@ Route::prefix('api/admin')->group(function () {
     Route::prefix('auth')->group(function () {
         Route::post('login', [AdminAuthController::class, 'login'])->middleware('throttle:5,1');
         Route::post('verify', [AdminAuthController::class, 'verify'])->middleware('throttle:10,1');
+
+        // Password reset. Strict limits: `forgot` sends email and is the
+        // enumeration surface, `reset` is the brute-force surface. They are
+        // throttled separately so hammering one cannot lock out the other.
+        Route::post('forgot', [AdminAuthController::class, 'forgot'])->middleware('throttle:3,1');
+        Route::post('reset', [AdminAuthController::class, 'reset'])->middleware('throttle:6,1');
+
         Route::get('me', [AdminAuthController::class, 'me'])->middleware(['auth:master', 'master.2fa']);
         Route::post('logout', [AdminAuthController::class, 'logout'])->middleware('auth:master');
     });

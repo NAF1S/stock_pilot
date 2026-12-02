@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Navigate } from 'react-router-dom';
+import { Navigate, Link } from 'react-router-dom';
 import { ArrowLeft, Eye, EyeOff, KeyRound, ShieldCheck } from 'lucide-react';
 import { AuthLayout } from '../../layouts/AuthLayout';
 import { Button, Flash, Input } from '../../components/ui';
@@ -162,6 +162,15 @@ export default function AdminLogin() {
                                 <Eye className="size-4" aria-hidden="true" />
                             )}
                         </button>
+                    </div>
+
+                    <div className="flex items-center justify-end">
+                        <Link
+                            to="/admin/forgot"
+                            className="text-xs font-semibold text-brand-600 hover:text-brand-700 dark:text-brand-300"
+                        >
+                            Forgot password?
+                        </Link>
                     </div>
 
                     <Button type="submit" className="w-full" loading={loading}>

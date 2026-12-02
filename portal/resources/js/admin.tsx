@@ -7,6 +7,8 @@ import { FullPageSpinner } from './components/ui';
 import { AdminAuthProvider, useAdminAuth } from './admin/lib/auth';
 import AdminLayout from './admin/AdminLayout';
 import AdminLogin from './admin/pages/AdminLogin';
+import AdminForgotPassword from './admin/pages/AdminForgotPassword';
+import AdminResetPassword from './admin/pages/AdminResetPassword';
 import AdminDashboard from './admin/pages/AdminDashboard';
 import Organizations from './admin/pages/Organizations';
 import OrganizationDetail from './admin/pages/OrganizationDetail';
@@ -29,6 +31,10 @@ function AdminRoutes() {
     return (
         <Routes>
             <Route path="/" element={master ? <Navigate to="/dashboard" replace /> : <AdminLogin />} />
+
+            {/* Reachable while signed out only; a signed-in master goes to the panel. */}
+            <Route path="/forgot" element={master ? <Navigate to="/dashboard" replace /> : <AdminForgotPassword />} />
+            <Route path="/reset" element={master ? <Navigate to="/dashboard" replace /> : <AdminResetPassword />} />
 
             <Route element={<AdminGuard />}>
                 <Route path="/dashboard" element={<AdminDashboard />} />

@@ -17,6 +17,7 @@ use Illuminate\Foundation\Auth\User as Authenticatable;
     'password',
     'is_active',
     'last_login_at',
+    'credentials_changed_at',
 ])]
 #[Hidden(['password', 'remember_token'])]
 class MasterAdmin extends Authenticatable
@@ -30,11 +31,26 @@ class MasterAdmin extends Authenticatable
             'password' => 'hashed',
             'is_active' => 'boolean',
             'last_login_at' => 'datetime',
+            'credentials_changed_at' => 'datetime',
         ];
     }
 
     public function isActive(): bool
     {
         return $this->is_active;
+    }
+
+    /**
+     * A session is stale when it was established before the credentials last
+     * changed. Compared as unix timestamps so it holds for every session
+     * driver, including ones we cannot enumerate (file, cookie, redis).
+     */
+    public function rejectsSessionStamp(?int $stamp): bool
+    {
+        if ($this->credentials_changed_at === null) {
+            return false;
+        }
+
+        return (int) $stamp < $this->credentials_changed_at->getTimestamp();
     }
 }
