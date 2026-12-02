@@ -5,15 +5,14 @@ namespace Tests\Feature;
 use App\Models\BomLine;
 use App\Models\Item;
 use App\Models\ItemMovement;
-use App\Models\Order;
 use App\Models\Organization;
 use App\Models\Product;
 use App\Models\StoreConnection;
-use App\Models\User;
 use App\Models\WebhookEvent;
 use App\Services\ComboStock;
 use App\Services\InventoryEngine;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Str;
 use Tests\TestCase;
 
 class ComboStockTest extends TestCase
@@ -38,14 +37,14 @@ class ComboStockTest extends TestCase
         ]);
     }
 
-    // ------------------------------------------------- builders
+    // ------------------------------------------------------------ builders
 
     private function item(string $name, float $onHand, float $cost = 10): Item
     {
         return Item::create([
             'organization_id' => $this->org->id,
             'name' => $name,
-            'sku' => strtoupper($name),
+            'sku' => strtoupper(str_replace(' ', '-', $name)),
             'unit' => 'pcs',
             'cost_price' => $cost,
             'quantity_on_hand' => $onHand,
@@ -57,7 +56,7 @@ class ComboStockTest extends TestCase
         return Product::create([
             'organization_id' => $this->org->id,
             'name' => $name,
-            'sku' => strtoupper($name),
+            'sku' => strtoupper(str_replace(' ', '-', $name)),
             'source' => 'manual',
             'quantity_on_hand' => $onHand,
             'cost' => $cost,
@@ -91,129 +90,158 @@ class ComboStockTest extends TestCase
         return app(ComboStock::class);
     }
 
-    // ---------------------------------------------- the core rule
+    // ------------------------------------------- the core: sub-products only
 
-    public function test_combo_sellable_is_the_lowest_component_stock(): void
+    public function test_combo_is_limited_by_the_lowest_sub_product_stock(): void
     {
-        $leather = $this->item('Leather', 10);
-        $buckle = $this->item('Buckle', 3);   // the bottleneck
-        $poly = $this->item('Poly', 50);
+        $belt = $this->product('Belt', 10);
+        $bag = $this->product('Money Bag', 3);   // the bottleneck
+        $wallet = $this->product('Wallet', 50);
 
-        $belt = $this->product('Belt');
-        $this->addItemLine($belt, $leather, 1);
-        $this->addItemLine($belt, $buckle, 1);
-        $this->addItemLine($belt, $poly, 1);
+        $combo = $this->product('Combo');
+        $this->addProductLine($combo, $belt, 1);
+        $this->addProductLine($combo, $bag, 1);
+        $this->addProductLine($combo, $wallet, 1);
 
-        // 10 leather, 3 buckles, 50 polys → 3 belts.
-        $this->assertSame(3.0, $this->svc()->sellable($belt));
+        $this->assertSame(3.0, $this->svc()->sellable($combo));
     }
 
-    public function test_recipe_quantity_divides_the_component_stock(): void
+    /**
+     * The reason this change exists: a packing item being oversold must not
+     * make every combo look unsellable.
+     */
+    public function test_negative_item_stock_does_not_limit_the_combo(): void
     {
-        $sole = $this->item('Sole', 10);
-        $lace = $this->item('Lace', 100);
+        $belt = $this->product('Belt', 5);
+        $bag = $this->product('Money Bag', 2);
 
-        $shoe = $this->product('Shoe');
-        $this->addItemLine($shoe, $sole, 1);
-        $this->addItemLine($shoe, $lace, 2); // 2 laces per shoe
+        $combo = $this->product('Combo');
+        $this->addProductLine($combo, $belt, 1);
+        $this->addProductLine($combo, $bag, 1);
 
-        // 10 soles → 10; 100 laces / 2 → 50. Bottleneck is 10.
-        $this->assertSame(10.0, $this->svc()->sellable($shoe));
+        // Packaging exactly as it appears in production: oversold.
+        $this->addItemLine($combo, $this->item('Thank you Card', -35), 2);
+        $this->addItemLine($combo, $this->item('Warrenty Card', -26), 2);
+        $this->addItemLine($combo, $this->item('Courier poly', 166), 1);
+
+        // Limited by Money Bag (2), not by the negative cards.
+        $this->assertSame(2.0, $this->svc()->sellable($combo));
     }
 
-    public function test_fractional_recipe_finds_the_real_bottleneck(): void
+    public function test_item_only_recipe_is_not_a_combo(): void
     {
-        $a = $this->item('A', 9);
-        $b = $this->item('B', 6);
+        $belt = $this->product('Belt', 5);
+        $this->addItemLine($belt, $this->item('Leather', 20), 1);
+        $this->addItemLine($belt, $this->item('Buckle', 20), 1);
 
-        $p = $this->product('P');
-        $this->addItemLine($p, $a, 3); // 9/3 = 3
-        $this->addItemLine($p, $b, 2); // 6/2 = 3
-
-        $this->assertSame(3.0, $this->svc()->sellable($p));
+        // Not a combo → no derived figure; own stock is what counts.
+        $this->assertNull($this->svc()->sellable($belt));
+        $this->assertFalse($this->svc()->isCombo($belt));
+        $this->assertSame(5.0, $this->svc()->effectiveAvailable($belt));
     }
 
-    public function test_sellable_is_whole_units_only(): void
+    public function test_item_only_recipe_is_not_gated_by_negative_items(): void
     {
-        $x = $this->item('X', 7);
-        $y = $this->item('Y', 3);
+        $belt = $this->product('Belt', 5);
+        $this->addItemLine($belt, $this->item('Thank you Card', -35), 1);
 
-        $p = $this->product('P');
-        $this->addItemLine($p, $x, 2); // 7/2 = 3.5 → 3
-        $this->addItemLine($p, $y, 1); // 3
-
-        $this->assertSame(3.0, $this->svc()->sellable($p));
+        // Even though its packaging is negative, a non-combo shows its own stock.
+        $this->assertSame(5.0, $this->svc()->effectiveAvailable($belt));
     }
 
-    public function test_reserved_component_stock_reduces_sellable_combos(): void
+    public function test_quantity_divides_sub_product_stock(): void
     {
-        $a = $this->item('A', 10);
-        $b = $this->item('B', 10);
+        $wallet = $this->product('Wallet', 10);
+        $twin = $this->product('Twin Pack Base', 100);
+
+        $combo = $this->product('Combo');
+        $this->addProductLine($combo, $wallet, 1);
+        $this->addProductLine($combo, $twin, 2); // 2 per combo → 50
+
+        $this->assertSame(10.0, $this->svc()->sellable($combo));
+    }
+
+    public function test_sellable_is_whole_combos_only(): void
+    {
+        $a = $this->product('A', 7);
+        $b = $this->product('B', 3);
+
+        $combo = $this->product('Combo');
+        $this->addProductLine($combo, $a, 2); // 7/2 = 3.5 → 3
+        $this->addProductLine($combo, $b, 1); // 3
+
+        $this->assertSame(3.0, $this->svc()->sellable($combo));
+    }
+
+    public function test_reserved_sub_product_stock_reduces_sellable_combos(): void
+    {
+        $a = $this->product('A', 10);
+        $b = $this->product('B', 10);
         $a->update(['quantity_reserved' => 8]); // only 2 really free
 
-        $p = $this->product('P');
-        $this->addItemLine($p, $a, 1);
-        $this->addItemLine($p, $b, 1);
+        $combo = $this->product('Combo');
+        $this->addProductLine($combo, $a, 1);
+        $this->addProductLine($combo, $b, 1);
 
-        $this->assertSame(2.0, $this->svc()->sellable($p));
+        $this->assertSame(2.0, $this->svc()->sellable($combo));
     }
 
-    public function test_zero_stock_component_makes_the_combo_unsellable(): void
+    public function test_zero_stock_sub_product_makes_the_combo_unsellable(): void
     {
-        $a = $this->item('A', 10);
-        $out = $this->item('Out', 0);
+        $a = $this->product('A', 10);
+        $out = $this->product('Out', 0);
 
-        $p = $this->product('P');
-        $this->addItemLine($p, $a, 1);
-        $this->addItemLine($p, $out, 1);
+        $combo = $this->product('Combo');
+        $this->addProductLine($combo, $a, 1);
+        $this->addProductLine($combo, $out, 1);
 
-        $this->assertSame(0.0, $this->svc()->sellable($p));
+        $this->assertSame(0.0, $this->svc()->sellable($combo));
     }
 
-    public function test_negative_component_stock_never_yields_negative_combos(): void
+    public function test_negative_sub_product_stock_never_yields_negative_combos(): void
     {
-        $a = $this->item('A', 5);
-        $neg = $this->item('Neg', -4);
+        $a = $this->product('A', 5);
+        $neg = $this->product('Neg', -4);
 
-        $p = $this->product('P');
-        $this->addItemLine($p, $a, 1);
-        $this->addItemLine($p, $neg, 1);
+        $combo = $this->product('Combo');
+        $this->addProductLine($combo, $a, 1);
+        $this->addProductLine($combo, $neg, 1);
 
-        $this->assertSame(0.0, $this->svc()->sellable($p));
+        $this->assertSame(0.0, $this->svc()->sellable($combo));
     }
 
     // ---------------------------------------------------- nesting
 
     public function test_nested_combo_is_limited_by_the_inner_combo(): void
     {
-        $leather = $this->item('Leather', 20);
-        $card = $this->item('Card', 4);      // inner bottleneck
+        $belt = $this->product('Belt', 100);
+        $bag = $this->product('Money Bag', 100);
 
-        $bag = $this->product('Money Bag');
-        $this->addItemLine($bag, $leather, 1);
-        $this->addItemLine($bag, $card, 1); // 4 bags
+        // Inner combo: 4 buildable from its own sub-products.
+        $partA = $this->product('Part A', 4);
+        $partB = $this->product('Part B', 100);
+        $inner = $this->product('Inner Kit');
+        $this->addProductLine($inner, $partA, 1);
+        $this->addProductLine($inner, $partB, 1);
 
-        $belt = $this->product('Belt');
-        $this->addItemLine($belt, $this->item('Strap', 100), 1);
-
-        $combo = $this->product('Combo');
-        $this->addProductLine($combo, $bag, 1);
+        $combo = $this->product('Outer Combo');
+        $this->addProductLine($combo, $inner, 1);
         $this->addProductLine($combo, $belt, 1);
+        $this->addProductLine($combo, $bag, 1);
 
-        // Only 4 money bags can be built → 4 combos.
         $this->assertSame(4.0, $this->svc()->sellable($combo));
     }
 
     public function test_nested_combo_multiplies_by_the_sub_product_quantity(): void
     {
-        $a = $this->item('A', 10);
-        $sub = $this->product('Sub');
-        $this->addItemLine($sub, $a, 1); // 10 subs buildable
+        $partA = $this->product('Part A', 10);
+        $inner = $this->product('Inner Kit');
+        $this->addProductLine($inner, $partA, 1); // 10 buildable
 
-        $top = $this->product('Top');
-        $this->addProductLine($top, $sub, 2); // 2 subs per top → 5 tops
+        $outer = $this->product('Outer');
+        $this->addProductLine($outer, $inner, 2); // 2 per outer → 5
 
-        $this->assertSame(5.0, $this->svc()->sellable($top));
+        $this->assertSame(5.0, $this->svc()->sellable($outer));
     }
 
     public function test_a_cyclic_recipe_returns_no_figure_instead_of_hanging(): void
@@ -226,29 +254,38 @@ class ComboStockTest extends TestCase
         $this->assertNull($this->svc()->sellable($a));
     }
 
-    // ------------------------------------- products without recipes
+    public function test_a_missing_sub_product_makes_the_combo_unsellable(): void
+    {
+        $combo = $this->product('Combo');
+        $gone = $this->product('Gone', 10);
+        $this->addProductLine($combo, $gone, 1);
+
+        // Soft-delete: the relation no longer resolves, the line remains.
+        $gone->delete();
+
+        $this->assertSame(0.0, $this->svc()->sellable($combo->fresh()));
+    }
+
+    // ------------------------------------- products without any recipe
 
     public function test_a_product_without_a_recipe_reports_no_combo_figure(): void
     {
         $plain = $this->product('Plain', 12);
 
         $this->assertNull($this->svc()->sellable($plain));
-        // ...and its own stock remains the effective figure.
         $this->assertSame(12.0, $this->svc()->effectiveAvailable($plain));
     }
 
-    public function test_a_combo_with_its_own_stock_is_limited_by_the_smaller_of_the_two(): void
+    public function test_a_combo_ignores_its_own_stored_stock(): void
     {
-        // 10 components buildable, but only 2 assembled on the shelf.
-        $a = $this->item('A', 10);
+        // The combo's own column is 2; the sub-products allow 10. Stock is
+        // tracked by the sub-products, so 10 is the sellable figure.
+        $belt = $this->product('Belt', 10);
         $combo = $this->product('Combo', 2);
-        $this->addItemLine($combo, $a, 1);
+        $this->addProductLine($combo, $belt, 1);
 
         $this->assertSame(10.0, $this->svc()->sellable($combo));
-
-        // effectiveAvailable stays component-derived; the stored own stock is
-        // reported separately so an operator can see both facts.
-        $this->assertSame(10.0, $this->svc()->effectiveAvailable($combo));
+        // The stored balance is still reported separately.
         $this->assertSame(2.0, $combo->fresh()->available());
     }
 
@@ -256,16 +293,16 @@ class ComboStockTest extends TestCase
 
     public function test_computing_sellable_writes_nothing(): void
     {
-        $a = $this->item('A', 10);
-        $b = $this->item('B', 4);
+        $belt = $this->product('Belt', 10);
+        $bag = $this->product('Bag', 4);
         $combo = $this->product('Combo', 0);
-        $this->addItemLine($combo, $a, 1);
-        $this->addItemLine($combo, $b, 1);
+        $this->addProductLine($combo, $belt, 1);
+        $this->addProductLine($combo, $bag, 1);
 
         $ledgerBefore = ItemMovement::count();
         $snapshot = [
-            'a' => [$a->fresh()->quantity_on_hand, $a->fresh()->quantity_reserved],
-            'b' => [$b->fresh()->quantity_on_hand, $b->fresh()->quantity_reserved],
+            'belt' => [$belt->fresh()->quantity_on_hand, $belt->fresh()->quantity_reserved],
+            'bag' => [$bag->fresh()->quantity_on_hand, $bag->fresh()->quantity_reserved],
             'combo' => [$combo->fresh()->quantity_on_hand, $combo->fresh()->quantity_reserved],
         ];
 
@@ -273,34 +310,38 @@ class ComboStockTest extends TestCase
         $this->svc()->effectiveAvailable($combo);
 
         $this->assertSame($ledgerBefore, ItemMovement::count());
-        $this->assertSame($snapshot['a'], [$a->fresh()->quantity_on_hand, $a->fresh()->quantity_reserved]);
-        $this->assertSame($snapshot['b'], [$b->fresh()->quantity_on_hand, $b->fresh()->quantity_reserved]);
+        $this->assertSame($snapshot['belt'], [$belt->fresh()->quantity_on_hand, $belt->fresh()->quantity_reserved]);
+        $this->assertSame($snapshot['bag'], [$bag->fresh()->quantity_on_hand, $bag->fresh()->quantity_reserved]);
         $this->assertSame($snapshot['combo'], [$combo->fresh()->quantity_on_hand, $combo->fresh()->quantity_reserved]);
     }
 
     /**
      * The existing deduction path must be untouched: selling a combo still
-     * reserves the components and the combo's own stock exactly as before.
+     * reserves its sub-products (and leaf items) exactly as before.
      */
     public function test_order_reservation_still_moves_stock_exactly_as_before(): void
     {
         $leather = $this->item('Leather', 10);
-        $buckle = $this->item('Buckle', 3);
+        $buckle = $this->item('Buckle', 10);
+
+        $belt = $this->product('Belt', 10);
+        $this->addItemLine($belt, $leather, 1);
+        $this->addItemLine($belt, $buckle, 1);
+
         $combo = $this->product('Combo', 5);
-        $this->addItemLine($combo, $leather, 1);
-        $this->addItemLine($combo, $buckle, 1);
+        $this->addProductLine($combo, $belt, 1);
 
         [$data, $event] = $this->orderEvent($combo, 2);
         app(InventoryEngine::class)->processOrderEvent($data, $this->store, $event);
 
-        // Components reserved by the order, combo's own stock reserved too.
+        // Sub-product and its leaf items, plus the combo's own stock.
+        $this->assertSame(2.0, $belt->fresh()->quantity_reserved);
         $this->assertSame(2.0, $leather->fresh()->quantity_reserved);
         $this->assertSame(2.0, $buckle->fresh()->quantity_reserved);
         $this->assertSame(2.0, $combo->fresh()->quantity_reserved);
 
-        // The derived figure still reflects free stock afterwards.
-        // 10 leather - 2 reserved = 8; 3 buckle - 2 = 1 → 1 combo left.
-        $this->assertSame(1.0, $this->svc()->sellable($combo->fresh()));
+        // Derived figure afterwards: 10 belt stock − 2 reserved = 8.
+        $this->assertSame(8.0, $this->svc()->sellable($combo->fresh()));
     }
 
     // ------------------------------------------------------- helpers
@@ -314,7 +355,7 @@ class ComboStockTest extends TestCase
             'store_id' => $this->store->id,
             'woocommerce_order_id' => $orderId,
             'event_id' => 'evt_'.uniqid(),
-            'nonce' => \Illuminate\Support\Str::random(32),
+            'nonce' => Str::random(32),
             'event_type' => 'order.sync',
             'payload' => json_encode(['order' => ['id' => $orderId]]),
             'status' => 'received',

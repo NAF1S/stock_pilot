@@ -25,6 +25,8 @@ interface Product {
     available: number;
     /** Component-limited sellable units for a recipe product (null otherwise). */
     combo_sellable: number | null;
+    /** True when the recipe contains another product (a real combo). */
+    is_combo: boolean;
     /** The number to show as "how many can I sell". */
     effective_available: number;
     low_stock_threshold: number;
@@ -157,12 +159,12 @@ export default function Products() {
         {
             head: 'Available',
             cell: (p) => {
-                const value = p.has_recipe ? p.effective_available : p.available;
+                const value = p.effective_available;
                 return (
                     <span className="flex flex-col items-end">
                         <span className={value === 0 ? 'text-danger' : undefined}>{number(value)}</span>
-                        {p.has_recipe && (
-                            <span className="text-[10px] font-normal text-ink-subtle">from components</span>
+                        {p.is_combo && (
+                            <span className="text-[10px] font-normal text-ink-subtle">from sub-products</span>
                         )}
                     </span>
                 );
@@ -470,9 +472,10 @@ function RecipeEditor({ product, items, productOptions, currency }: {
     const margin = product.price > 0 ? Math.round(((product.price - materialCost) / product.price) * 100) : 0;
     const liveAvailable = Number(stock.onHand) - product.quantity_reserved;
 
-    // Mirror of the server's ComboStock rule, computed from the lines being
-    // edited so the operator sees the effect before saving.
+    // Mirror of the server's ComboStock rule. Only SUB-PRODUCT lines limit a
+    // combo; packaging/raw items are consumed but never gate sellability.
     const kitLimits = lineList
+        .filter((l) => l.type === 'product')
         .map((l) => {
             const info = lineInfo(l);
             const perKit = Number(l.quantity);
@@ -621,7 +624,7 @@ function RecipeEditor({ product, items, productOptions, currency }: {
                 along with its own recipe.
             </p>
 
-            {lineList.length > 0 && (
+            {kitLimits.length > 0 && (
                 <div className="border border-line bg-surface-sunken px-3 py-2.5">
                     <div className="flex flex-wrap items-baseline justify-between gap-2">
                         <span className="text-xs font-semibold text-ink-muted">Combo stock</span>
@@ -630,15 +633,14 @@ function RecipeEditor({ product, items, productOptions, currency }: {
                         </span>
                     </div>
                     <p className="mt-1 text-[11px] text-ink-subtle">
-                        A combo has no stock of its own: the sellable number is how many complete kits the
-                        components allow — whichever runs out first. It updates automatically as component stock
-                        moves; nothing is written to stock when it is calculated.
+                        Determined by the sub-products in this recipe — whichever runs out first. Raw materials
+                        and packaging do not limit it. Calculated live; nothing is written to stock.
                     </p>
                     {bottleneck && (
                         <p className="mt-1 text-[11px] text-ink-subtle">
                             Bottleneck: <span className="font-semibold text-ink">{bottleneck.name}</span> — only{' '}
                             <span className="sp-code">{number(bottleneck.available)}</span> available for{' '}
-                            <span className="sp-code">{number(bottleneck.perKit)}</span> per kit.
+                            <span className="sp-code">{number(bottleneck.perKit)}</span> per combo.
                         </p>
                     )}
                 </div>

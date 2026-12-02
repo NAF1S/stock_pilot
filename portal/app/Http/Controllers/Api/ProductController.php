@@ -355,29 +355,54 @@ class ProductController extends Controller
     {
         $this->assertSameOrg($request, $product);
 
-        $results = $product->bomLines()->with(['item', 'componentProduct.bomLines'])->get()->map(function (BomLine $line) {
-            $available = $line->component_type === 'product'
-                ? $this->comboStock->effectiveAvailable($line->componentProduct)
-                : round(($line->item?->quantity_on_hand ?? 0) - ($line->item?->quantity_reserved ?? 0), 4);
+        $isCombo = $this->comboStock->isCombo($product);
+
+        $results = $product->bomLines()->with(['item', 'componentProduct.bomLines.componentProduct'])->get()->map(function (BomLine $line) {
             $required = (float) $line->quantity;
 
+            if ($line->component_type === 'product') {
+                $sub = $line->componentProduct;
+                $available = $this->comboStock->effectiveAvailable($sub);
+                // Sub-products are what actually limit a combo.
+                $kits = $required > 0 ? (int) floor(max(0, $available) / $required) : 0;
+
+                return [
+                    'component_type' => 'product',
+                    'component_id' => $line->component_product_id,
+                    'component_name' => $sub?->name,
+                    'required' => $required,
+                    'available' => round($available, 4),
+                    'sufficient' => $available >= $required,
+                    'kits_available' => $kits,
+                    'limits_combo' => true,
+                ];
+            }
+
+            $available = round(($line->item?->quantity_on_hand ?? 0) - ($line->item?->quantity_reserved ?? 0), 4);
+
             return [
-                'component_type' => $line->component_type,
-                'component_id' => $line->component_type === 'product' ? $line->component_product_id : $line->item_id,
-                'component_name' => $line->component_type === 'product' ? $line->componentProduct?->name : $line->item?->name,
+                'component_type' => 'item',
+                'component_id' => $line->item_id,
+                'component_name' => $line->item?->name,
                 'required' => $required,
-                'available' => round((float) $available, 4),
+                'available' => $available,
                 'sufficient' => $available >= $required,
-                // How many whole kits this one component allows.
                 'kits_available' => $required > 0 ? (int) floor(max(0, $available) / $required) : 0,
+                // Packaging/raw materials are consumed on reserve but never
+                // gate how many combos you can sell.
+                'limits_combo' => false,
             ];
         });
 
         return response()->json([
             'recipe_ready' => $product->hasRecipe(),
-            'all_stocked' => $results->every(fn ($r) => $r['sufficient']),
-            // Whole kits that can be built from component stock right now.
-            'combo_sellable' => $this->comboStock->sellable($product),
+            'is_combo' => $isCombo,
+            // Packing items can be short while the combo itself is still
+            // sellable, so "all_stocked" only covers what limits the combo.
+            'all_stocked' => $results
+                ->where('limits_combo', true)
+                ->every(fn ($r) => $r['sufficient']),
+            'combo_sellable' => $isCombo ? $this->comboStock->sellable($product) : null,
             'lines' => $results,
         ]);
     }
@@ -390,10 +415,12 @@ class ProductController extends Controller
     private function payload(Product $product): array
     {
         $hasRecipe = $this->comboStock->hasRecipe($product);
-        // For a kit/combo the sellable quantity is driven by its components;
-        // for an ordinary product it is its own stored balance. The stored
-        // figures are still reported so the UI can show both.
-        $sellable = $hasRecipe ? $this->comboStock->sellable($product) : null;
+        // A combo is a product whose recipe contains other products. Its
+        // sellable figure comes from those sub-products' stock; packaging and
+        // raw-material lines do not limit it. Anything else keeps its own
+        // stored balance.
+        $isCombo = $this->comboStock->isCombo($product);
+        $sellable = $isCombo ? $this->comboStock->sellable($product) : null;
 
         return [
             'id' => $product->id,
@@ -410,11 +437,10 @@ class ProductController extends Controller
             'quantity_on_hand' => (float) $product->quantity_on_hand,
             'quantity_reserved' => (float) $product->quantity_reserved,
             'available' => $product->available(),
-            // Component-limited sellable units for a recipe product; null when
-            // the product has no recipe. `effective_available` is the single
-            // number the UI should treat as "how many can I sell".
+            // Component-limited sellable units for a combo; null otherwise.
+            'is_combo' => $isCombo,
             'combo_sellable' => $sellable,
-            'effective_available' => $hasRecipe
+            'effective_available' => $isCombo
                 ? ($sellable ?? $product->available())
                 : $product->available(),
             'low_stock_threshold' => (float) $product->low_stock_threshold,
