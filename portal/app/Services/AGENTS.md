@@ -47,6 +47,7 @@ Load-bearing invariants:
 | Service | Responsibility |
 |---|---|
 | `AssetValuation` | `total()`, `byCategory()`, `captureSnapshot()` — sum of on-hand × cost |
+| `ComboStock` | **Read-only.** `sellable(Product)` = whole kits a recipe can build = `floor(min(component_available / qty_per_kit))`, recursing into sub-product recipes with cycle/depth guards; `effectiveAvailable()` returns that for a recipe product and its stored balance otherwise. Never writes stock or the ledger — movement stays in `InventoryEngine` |
 | `LowStockNotifier` | Creates/clears `StockWarning` rows and sends `LowStockAlert` mail **synchronously** (shared hosting has no worker). One email per threshold crossing; `warning_cooldown_hours` suppresses re-sends; `email_sent` stays false on failure so the next evaluation retries |
 | `MovementAnalyticsService` | Ledger analytics, period buckets (hour/day/month), dashboard summary |
 | `OrderRecomposer` | `recompose($order, $apply)` — recipe drift + component cache reconciliation; `$apply = false` is a dry run. Powers the Orders Recompute/Reprocess buttons |

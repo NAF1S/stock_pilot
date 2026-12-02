@@ -7,6 +7,7 @@ use App\Models\BomLine;
 use App\Models\Item;
 use App\Models\ItemMovement;
 use App\Models\Product;
+use App\Services\ComboStock;
 use App\Services\LowStockNotifier;
 use App\Services\ReservationQuery;
 use App\Services\SettingService;
@@ -16,8 +17,10 @@ use Illuminate\Support\Facades\DB;
 
 class ProductController extends Controller
 {
-    public function __construct(private LowStockNotifier $notifier)
-    {
+    public function __construct(
+        private LowStockNotifier $notifier,
+        private ComboStock $comboStock,
+    ) {
     }
 
     public function index(Request $request): JsonResponse
@@ -25,7 +28,14 @@ class ProductController extends Controller
         $orgId = $request->user()->organization_id;
 
         $query = Product::where('organization_id', $orgId)
-            ->with('store')
+            ->with([
+                'store',
+                // Recipe graph for the combo-sellable calculation, so the list
+                // does not run a query per product.
+                'bomLines.item',
+                'bomLines.componentProduct.bomLines.item',
+                'bomLines.componentProduct.bomLines.componentProduct',
+            ])
             ->withCount('bomLines')
             ->orderBy('name');
 
@@ -56,6 +66,13 @@ class ProductController extends Controller
     public function show(Request $request, Product $product): JsonResponse
     {
         $this->assertSameOrg($request, $product);
+
+        $product->load([
+            'store',
+            'bomLines.item',
+            'bomLines.componentProduct.bomLines.item',
+            'bomLines.componentProduct.bomLines.componentProduct',
+        ]);
 
         return response()->json(['product' => $this->payload($product)]);
     }
@@ -338,9 +355,9 @@ class ProductController extends Controller
     {
         $this->assertSameOrg($request, $product);
 
-        $results = $product->bomLines()->with('item', 'componentProduct')->get()->map(function (BomLine $line) {
+        $results = $product->bomLines()->with(['item', 'componentProduct.bomLines'])->get()->map(function (BomLine $line) {
             $available = $line->component_type === 'product'
-                ? ($line->componentProduct?->available() ?? 0)
+                ? $this->comboStock->effectiveAvailable($line->componentProduct)
                 : round(($line->item?->quantity_on_hand ?? 0) - ($line->item?->quantity_reserved ?? 0), 4);
             $required = (float) $line->quantity;
 
@@ -351,12 +368,16 @@ class ProductController extends Controller
                 'required' => $required,
                 'available' => round((float) $available, 4),
                 'sufficient' => $available >= $required,
+                // How many whole kits this one component allows.
+                'kits_available' => $required > 0 ? (int) floor(max(0, $available) / $required) : 0,
             ];
         });
 
         return response()->json([
             'recipe_ready' => $product->hasRecipe(),
             'all_stocked' => $results->every(fn ($r) => $r['sufficient']),
+            // Whole kits that can be built from component stock right now.
+            'combo_sellable' => $this->comboStock->sellable($product),
             'lines' => $results,
         ]);
     }
@@ -368,6 +389,12 @@ class ProductController extends Controller
 
     private function payload(Product $product): array
     {
+        $hasRecipe = $this->comboStock->hasRecipe($product);
+        // For a kit/combo the sellable quantity is driven by its components;
+        // for an ordinary product it is its own stored balance. The stored
+        // figures are still reported so the UI can show both.
+        $sellable = $hasRecipe ? $this->comboStock->sellable($product) : null;
+
         return [
             'id' => $product->id,
             'name' => $product->name,
@@ -383,6 +410,13 @@ class ProductController extends Controller
             'quantity_on_hand' => (float) $product->quantity_on_hand,
             'quantity_reserved' => (float) $product->quantity_reserved,
             'available' => $product->available(),
+            // Component-limited sellable units for a recipe product; null when
+            // the product has no recipe. `effective_available` is the single
+            // number the UI should treat as "how many can I sell".
+            'combo_sellable' => $sellable,
+            'effective_available' => $hasRecipe
+                ? ($sellable ?? $product->available())
+                : $product->available(),
             'low_stock_threshold' => (float) $product->low_stock_threshold,
             'is_low_stock' => $product->isLowStock(),
             'stock_value' => $product->stockValue(),
@@ -392,7 +426,7 @@ class ProductController extends Controller
             'stock_quantity' => $product->stock_quantity !== null ? (float) $product->stock_quantity : null,
             'categories' => $product->categories ?? [],
             'image_url' => $product->image_url,
-            'has_recipe' => $product->hasRecipe(),
+            'has_recipe' => $hasRecipe,
             'material_cost' => $product->materialCost(),
             'is_active' => $product->is_active,
             'is_discontinued' => (bool) $product->is_discontinued,

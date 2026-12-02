@@ -23,6 +23,10 @@ interface Product {
     quantity_on_hand: number;
     quantity_reserved: number;
     available: number;
+    /** Component-limited sellable units for a recipe product (null otherwise). */
+    combo_sellable: number | null;
+    /** The number to show as "how many can I sell". */
+    effective_available: number;
     low_stock_threshold: number;
     is_low_stock: boolean;
     stock_value: number;
@@ -152,7 +156,17 @@ export default function Products() {
         { head: 'Price', cell: (p) => money(p.price, currency), align: 'end', code: true },
         {
             head: 'Available',
-            cell: (p) => (p.available === 0 ? <span className="text-danger">{number(p.available)}</span> : number(p.available)),
+            cell: (p) => {
+                const value = p.has_recipe ? p.effective_available : p.available;
+                return (
+                    <span className="flex flex-col items-end">
+                        <span className={value === 0 ? 'text-danger' : undefined}>{number(value)}</span>
+                        {p.has_recipe && (
+                            <span className="text-[10px] font-normal text-ink-subtle">from components</span>
+                        )}
+                    </span>
+                );
+            },
             align: 'end',
             code: true,
         },
@@ -428,10 +442,17 @@ function RecipeEditor({ product, items, productOptions, currency }: {
 
     const removeLine = (index: number) => setLines((prev) => (prev ?? []).filter((_, i) => i !== index));
 
-    const lineInfo = (line: BomLineInput): { name: string; sku: string | null; cost: number; unit: string } => {
+    const lineInfo = (line: BomLineInput): { name: string; sku: string | null; cost: number; unit: string; available: number } => {
         if (line.type === 'product') {
             const p = productOptions.find((x) => x.id === line.id);
-            return { name: p?.name ?? 'Unknown product', sku: p?.sku ?? null, cost: p?.cost ?? 0, unit: 'unit' };
+            // A sub-product that is itself a kit is limited by its components.
+            return {
+                name: p?.name ?? 'Unknown product',
+                sku: p?.sku ?? null,
+                cost: p?.cost ?? 0,
+                unit: 'unit',
+                available: p ? (p.has_recipe ? p.effective_available : p.available) : 0,
+            };
         }
         const it = items.find((x) => x.id === line.id);
         const saved = data?.bom.find((b) => b.component_type === 'item' && b.item_id === line.id);
@@ -440,6 +461,7 @@ function RecipeEditor({ product, items, productOptions, currency }: {
             sku: saved?.item_sku ?? null,
             cost: it?.cost_price ?? 0,
             unit: it?.unit ?? 'unit',
+            available: it?.available ?? saved?.item_available ?? 0,
         };
     };
 
@@ -447,6 +469,21 @@ function RecipeEditor({ product, items, productOptions, currency }: {
     const materialCost = lineList.reduce((sum, l) => sum + Number(l.quantity) * lineInfo(l).cost, 0);
     const margin = product.price > 0 ? Math.round(((product.price - materialCost) / product.price) * 100) : 0;
     const liveAvailable = Number(stock.onHand) - product.quantity_reserved;
+
+    // Mirror of the server's ComboStock rule, computed from the lines being
+    // edited so the operator sees the effect before saving.
+    const kitLimits = lineList
+        .map((l) => {
+            const info = lineInfo(l);
+            const perKit = Number(l.quantity);
+            if (!perKit || perKit <= 0) return null;
+            return { name: info.name, available: info.available, perKit, kits: Math.floor(Math.max(0, info.available) / perKit) };
+        })
+        .filter((x): x is { name: string; available: number; perKit: number; kits: number } => x !== null);
+    const comboBuildable = kitLimits.length === 0 ? null : Math.min(...kitLimits.map((k) => k.kits));
+    const bottleneck = kitLimits.length === 0
+        ? null
+        : kitLimits.reduce((worst, cur) => (cur.kits < worst.kits ? cur : worst), kitLimits[0]);
 
     return (
         <div className="space-y-3">
@@ -583,6 +620,29 @@ function RecipeEditor({ product, items, productOptions, currency }: {
                 raw materials, or a <b className="text-ink">product</b> to consume another product (e.g. a belt or money bag)
                 along with its own recipe.
             </p>
+
+            {lineList.length > 0 && (
+                <div className="border border-line bg-surface-sunken px-3 py-2.5">
+                    <div className="flex flex-wrap items-baseline justify-between gap-2">
+                        <span className="text-xs font-semibold text-ink-muted">Combo stock</span>
+                        <span className="sp-code text-lg font-bold text-ink">
+                            {comboBuildable === null ? '—' : number(comboBuildable, 0)}
+                        </span>
+                    </div>
+                    <p className="mt-1 text-[11px] text-ink-subtle">
+                        A combo has no stock of its own: the sellable number is how many complete kits the
+                        components allow — whichever runs out first. It updates automatically as component stock
+                        moves; nothing is written to stock when it is calculated.
+                    </p>
+                    {bottleneck && (
+                        <p className="mt-1 text-[11px] text-ink-subtle">
+                            Bottleneck: <span className="font-semibold text-ink">{bottleneck.name}</span> — only{' '}
+                            <span className="sp-code">{number(bottleneck.available)}</span> available for{' '}
+                            <span className="sp-code">{number(bottleneck.perKit)}</span> per kit.
+                        </p>
+                    )}
+                </div>
+            )}
 
             <div className="border border-line bg-surface-sunken p-3">
                 <div className="mb-2 flex flex-wrap items-baseline justify-between gap-2">
