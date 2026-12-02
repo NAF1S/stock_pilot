@@ -202,7 +202,7 @@ export default function Items() {
                 <span className="flex min-w-0 flex-col">
                     <span className="flex items-center gap-2">
                         <span className="truncate font-medium text-ink">{item.name}</span>
-                        {item.is_discontinued && <Badge tone="amber">discontinued</Badge>}
+                        {item.is_discontinued && <Badge tone="red">discontinued</Badge>}
                     </span>
                     {item.sku && <span className="sp-code">{item.sku}</span>}
                 </span>

@@ -27,6 +27,9 @@ class ItemController extends Controller
 
         $query = Item::where('organization_id', $orgId)
             ->with('category')
+            // Discontinued items sink to the bottom of the list, across pages
+            // (ordering client-side would only sort within the current page).
+            ->orderByRaw('CASE WHEN is_discontinued THEN 1 ELSE 0 END')
             ->orderBy('name');
 
         if ($request->filled('search')) {

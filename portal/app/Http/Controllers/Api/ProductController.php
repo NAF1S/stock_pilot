@@ -37,6 +37,9 @@ class ProductController extends Controller
                 'bomLines.componentProduct.bomLines.componentProduct',
             ])
             ->withCount('bomLines')
+            // Discontinued products sink to the bottom of the list, across
+            // pages (ordering client-side would only sort the current page).
+            ->orderByRaw('CASE WHEN is_discontinued THEN 1 ELSE 0 END')
             ->orderBy('name');
 
         if ($request->filled('search')) {
