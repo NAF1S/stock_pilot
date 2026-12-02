@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { CheckCircle2, KeyRound, ShieldCheck } from 'lucide-react';
+import { CheckCircle2, KeyRound, MailCheck, ShieldCheck } from 'lucide-react';
 import { AuthLayout } from '../../layouts/AuthLayout';
 import { Button, Flash, Input } from '../../components/ui';
 import { apiPost, errMsg } from '../../lib/api';
@@ -32,6 +32,7 @@ export default function AdminResetPassword() {
     const [params] = useSearchParams();
 
     const [email, setEmail] = useState(params.get('email') ?? 'jubayernafim@gmail.com');
+    const [sent] = useState(params.get('sent') === '1');
     const [code, setCode] = useState('');
     const [password, setPassword] = useState('');
     const [confirmation, setConfirmation] = useState('');
@@ -93,7 +94,7 @@ export default function AdminResetPassword() {
                         need the emailed sign-in code.
                     </p>
                     <Link
-                        to="/admin"
+                        to="/"
                         className="flex min-h-10 w-full items-center justify-center bg-brand-600 text-sm font-semibold text-white hover:bg-brand-700"
                     >
                         Go to sign in
@@ -105,40 +106,40 @@ export default function AdminResetPassword() {
 
     return (
         <AuthLayout
-            title="Choose a new password"
-            subtitle="Enter the emailed code and your new password."
+            title="Enter your reset code"
+            subtitle={sent ? 'A 6-digit code is on its way to your inbox.' : 'Enter the emailed code and a new password.'}
             badge="Password reset"
-            backTo="/admin/forgot"
+            backTo="/forgot"
             backLabel="Request a new code"
         >
             <div className="border-2 border-line bg-surface p-4 sm:p-5">
                 <form onSubmit={submit} className="space-y-3.5" noValidate>
                     <Flash message={error} tone="red" />
 
-                    <Input
-                        label="Master email"
-                        type="email"
-                        autoComplete="username"
-                        value={email}
-                        onChange={(e) => setEmail(e.target.value)}
-                        required
-                    />
+                    {sent && (
+                        <div className="flex items-start gap-2 border border-line border-l-2 border-l-positive bg-surface-sunken px-3 py-2 text-xs text-ink-muted">
+                            <MailCheck className="mt-0.5 size-3.5 shrink-0 text-positive" aria-hidden="true" />
+                            <span>
+                                Code sent to <span className="font-semibold text-ink">{email}</span>. It expires in
+                                10 minutes.
+                            </span>
+                        </div>
+                    )}
 
                     <div>
                         <Input
                             label="Reset code"
                             inputMode="numeric"
                             autoComplete="one-time-code"
+                            autoFocus
                             maxLength={6}
                             placeholder="000000"
                             value={code}
                             onChange={(e) => setCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
-                            className="sp-code text-center text-lg tracking-[0.5em]"
+                            className="sp-code text-center text-xl tracking-[0.5em]"
                             required
                         />
-                        <p className="mt-1.5 text-xs text-ink-subtle">
-                            Expires in {countdown(remaining)}
-                        </p>
+                        <p className="mt-1.5 text-xs text-ink-subtle">Expires in {countdown(remaining)}</p>
                     </div>
 
                     <Input
@@ -170,6 +171,13 @@ export default function AdminResetPassword() {
                         <ShieldCheck className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
                         Changing the password signs out every master session.
                     </p>
+
+                    <Link
+                        to="/forgot"
+                        className="flex items-center justify-center gap-1.5 py-1 text-xs font-semibold text-ink-subtle hover:text-ink"
+                    >
+                        Did not get the code? Send another
+                    </Link>
                 </form>
             </div>
         </AuthLayout>

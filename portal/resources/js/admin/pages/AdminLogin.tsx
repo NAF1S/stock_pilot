@@ -166,7 +166,7 @@ export default function AdminLogin() {
 
                     <div className="flex items-center justify-end">
                         <Link
-                            to="/admin/forgot"
+                            to="/forgot"
                             className="text-xs font-semibold text-brand-600 hover:text-brand-700 dark:text-brand-300"
                         >
                             Forgot password?
