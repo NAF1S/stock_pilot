@@ -28,6 +28,7 @@ export interface RegisterData {
     organization_name: string;
     currency?: string;
     timezone?: string;
+    whatsapp_number?: string;
 }
 
 export interface RegisterResult {

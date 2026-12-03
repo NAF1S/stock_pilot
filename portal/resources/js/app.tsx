@@ -26,6 +26,9 @@ import Stores from './pages/Stores';
 import Settings from './pages/Settings';
 import Users from './pages/Users';
 import Forecasts from './pages/Forecasts';
+import Sourcing from './pages/Sourcing';
+import Purchases from './pages/Purchases';
+import Selling from './pages/Selling';
 import OrgBlocked from './pages/OrgBlocked';
 
 const queryClient = new QueryClient({
@@ -86,6 +89,9 @@ function AppRoutes() {
                 <Route path="orders" element={<Orders />} />
                 <Route path="movements" element={<MovementAnalytics />} />
                 <Route path="forecasts" element={<Forecasts />} />
+                <Route path="sourcing" element={<Sourcing />} />
+                <Route path="purchases" element={<Purchases />} />
+                <Route path="selling" element={<Selling />} />
                 <Route path="activity" element={<Activity />} />
                 <Route path="reports" element={<Reports />} />
                 <Route path="stores" element={<Stores />} />

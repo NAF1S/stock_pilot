@@ -55,6 +55,34 @@ Load-bearing invariants:
 | `SettingService` | Org-scoped JSON settings in `sp_settings` (`get`/`set`/`all`). Known keys: `allow_negative_stock`, `warning_cooldown_hours`, `status_map` |
 | `SetupService` | First-run wizard: test MySQL, rewrite `DB_*` in `.env`, create the organization + admin |
 
+## Supply Network (B2B marketplace)
+
+The marketplace is the only part of the app where a tenant reads another tenant's data,
+so it deliberately does **not** use `BelongsToOrganization` for cross-party rows.
+
+| Service | Responsibility |
+|---|---|
+| `Marketplace\MarketplacePartyContext` | Who is acting, on which side. Order reads use `(buyer_org = ? OR seller_org = ?)` and 404 nonparticipants. Discovery excludes self, drafts, expired offers, inactive orgs and `is_qa` tenants |
+| `Marketplace\OfferAvailability` | Sellable quantity for a listing. Delegates to `ComboStock::effectiveAvailable()` for combos, own balance otherwise. `describe()` turns it into what a buyer may see (hidden / in-stock / range / exact) |
+| `Marketplace\OfferImageService` | Downloads a seller image once and serves the portal-hosted copy. Refuses private hosts unless `marketplace.image.allow_private_hosts` (local VM only), caps size, rejects SVG, degrades to `degraded` on failure |
+| `Marketplace\ReplenishmentPlanner` | Time-phased plan: `coverage_demand + safety_buffer − available − accepted_inbound`, with projected stockout and order-by date. Read-only |
+| `Marketplace\SupplierMatcher` | Hard eligibility filters (currency, stock, MOQ/multiple/cap, budget, lead time) with machine-readable rejection reasons |
+| `Marketplace\SupplierRanker` | Explainable 0–100 score (landed cost, reliability, arrival fit, Bayesian rating, quantity fit). Every component is persisted |
+| `Marketplace\SupplyOrderService` | Document lifecycle: request → accept → reserve → ship. Counteroffers reserve nothing until the buyer approves |
+| `Marketplace\GoodsReceiptService` | Buyer-side receipt only. Adds `purchase_in` to the buyer; never touches the seller |
+| `Marketplace\MarketplaceInventoryService` | The only marketplace stock writer. Reuses `BomExpander::expandForQuantity()` and the lock/ledger primitives; records every operation under a DB-unique key so replays cannot double-count |
+| `Marketplace\ReplenishmentAutomation` | Guarded auto-ordering. Sends only when every limit passes; a late arrival is a **warning**, not a block (otherwise an out-of-stock item could never be restocked). Never pays, accepts, or receives |
+| `Marketplace\SupplierMetrics` | Measured on-time/fill rates and Bayesian rating from completed orders |
+
+Inventory primitives live in `Services\Inventory`: `InventoryEntityLocker` (ascending-id
+locking that **bypasses the tenant scope on purpose** — a buyer cancelling must release the
+seller's reservation) and `InventoryLedgerWriter` (append-only, `ref_type` is
+`supply_order` / `marketplace_receipt`, never `order`).
+
+Deployment commands: `marketplace:run-replenishment` (scheduled, guarded),
+`marketplace:backfill-images`, and `marketplace:purge-qa-tenant` (dry-run by default,
+refuses any organization without `is_qa`).
+
 ## Tests
 
 Behaviour is pinned by [../../../tests/AGENTS.md](../../tests/AGENTS.md) — run `php artisan test`

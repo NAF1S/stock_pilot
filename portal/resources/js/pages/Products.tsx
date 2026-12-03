@@ -11,6 +11,7 @@ import {
     Badge, Button, Card, EmptyState, Flash, Input, Modal, PageHeader, Pagination, Select,
 } from '../components/ui';
 import { DataTable, type Column } from '../components/ui/DataTable';
+import ResourceImage from '../components/ui/ResourceImage';
 
 interface Product {
     id: number;
@@ -37,6 +38,7 @@ interface Product {
     material_cost: number;
     is_active: boolean;
     is_discontinued?: boolean;
+    image_url?: string | null;
 }
 
 interface BomLine {
@@ -146,12 +148,15 @@ export default function Products() {
             head: 'Product',
             key: true,
             cell: (p) => (
-                <span className="flex min-w-0 flex-col">
-                    <span className="flex items-center gap-2">
-                        <span className="truncate font-medium text-ink">{p.name}</span>
-                        {p.is_discontinued && <Badge tone="red">discontinued</Badge>}
+                <span className="flex min-w-0 items-center gap-2">
+                    <ResourceImage src={p.image_url} alt={p.name} size={36} title={p.name} />
+                    <span className="flex min-w-0 flex-col">
+                        <span className="flex items-center gap-2">
+                            <span className="truncate font-medium text-ink">{p.name}</span>
+                            {p.is_discontinued && <Badge tone="red">discontinued</Badge>}
+                        </span>
+                        {p.sku && <span className="sp-code">{p.sku}</span>}
                     </span>
-                    {p.sku && <span className="sp-code">{p.sku}</span>}
                 </span>
             ),
         },

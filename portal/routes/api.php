@@ -5,6 +5,12 @@ use App\Http\Controllers\Api\CategoryController;
 use App\Http\Controllers\Api\DashboardController;
 use App\Http\Controllers\Api\ForecastController;
 use App\Http\Controllers\Api\ItemController;
+use App\Http\Controllers\Api\Marketplace\CatalogController as MarketplaceCatalogController;
+use App\Http\Controllers\Api\Marketplace\OfferController as MarketplaceOfferController;
+use App\Http\Controllers\Api\Marketplace\PurchaseController as MarketplacePurchaseController;
+use App\Http\Controllers\Api\Marketplace\ReplenishmentRuleController as MarketplaceReplenishmentRuleController;
+use App\Http\Controllers\Api\Marketplace\SaleController as MarketplaceSaleController;
+use App\Http\Controllers\Api\Marketplace\SourcingController as MarketplaceSourcingController;
 use App\Http\Controllers\Api\MovementController;
 use App\Http\Controllers\Api\OrderController;
 use App\Http\Controllers\Api\ProductController;
@@ -157,6 +163,78 @@ Route::middleware(['auth:sanctum', 'org.active'])->group(function () {
         Route::post('{store}/rotate-key', [StoreController::class, 'rotateKey'])->middleware('role:admin');
         Route::post('{store}/revoke', [StoreController::class, 'revoke'])->middleware('role:admin');
         Route::get('{store}/health', [StoreController::class, 'health'])->middleware('role:manager,admin');
+    });
+
+    // ------------------------------------------------------------------
+    // Supply Network (B2B marketplace)
+    // ------------------------------------------------------------------
+    // Cross-organization reads are scoped by MarketplacePartyContext, not by the
+    // tenant global scope: a buyer must read a seller's offer, and a supply order
+    // belongs to two organizations. Mutations are role-gated here and re-checked
+    // by the controllers/service layer.
+    Route::prefix('marketplace')->group(function () {
+        // Buyer discovery
+        Route::get('offers', [MarketplaceCatalogController::class, 'offers']);
+        Route::get('offers/{publicId}', [MarketplaceCatalogController::class, 'offer']);
+        Route::get('suppliers', [MarketplaceCatalogController::class, 'suppliers']);
+        Route::get('suppliers/{organizationId}', [MarketplaceCatalogController::class, 'supplier']);
+        Route::get('offer-images/{publicId}', [MarketplaceCatalogController::class, 'image']);
+        Route::post('offers/{publicId}/contact-click', [MarketplaceCatalogController::class, 'contactClick'])
+            ->middleware('throttle:30,1');
+    });
+
+    // Selling (supplier side)
+    Route::prefix('selling')->group(function () {
+        Route::get('profile', [MarketplaceOfferController::class, 'profile'])->middleware('role:manager,admin');
+        Route::put('profile', [MarketplaceOfferController::class, 'updateProfile'])->middleware('role:manager,admin');
+
+        Route::get('offers', [MarketplaceOfferController::class, 'index'])->middleware('role:manager,admin');
+        Route::get('listable', [MarketplaceOfferController::class, 'listable'])->middleware('role:manager,admin');
+        Route::post('offers', [MarketplaceOfferController::class, 'store'])->middleware('role:manager,admin');
+        Route::put('offers/{publicId}', [MarketplaceOfferController::class, 'update'])->middleware('role:manager,admin');
+        Route::post('offers/{publicId}/publish', [MarketplaceOfferController::class, 'publish'])->middleware('role:manager,admin');
+        Route::post('offers/{publicId}/pause', [MarketplaceOfferController::class, 'pause'])->middleware('role:manager,admin');
+        Route::post('offers/{publicId}/archive', [MarketplaceOfferController::class, 'archive'])->middleware('role:manager,admin');
+        Route::post('offers/{publicId}/refresh-image', [MarketplaceOfferController::class, 'refreshImage'])->middleware('role:manager,admin');
+
+        Route::get('orders', [MarketplaceSaleController::class, 'index'])->middleware('role:manager,admin');
+        Route::get('orders/{publicId}', [MarketplaceSaleController::class, 'show'])->middleware('role:manager,admin');
+        Route::get('orders/{publicId}/availability', [MarketplaceSaleController::class, 'availability'])->middleware('role:manager,admin');
+        Route::post('orders/{publicId}/accept', [MarketplaceSaleController::class, 'accept'])->middleware('role:manager,admin');
+        Route::post('orders/{publicId}/counter', [MarketplaceSaleController::class, 'counter'])->middleware('role:manager,admin');
+        Route::post('orders/{publicId}/decline', [MarketplaceSaleController::class, 'decline'])->middleware('role:manager,admin');
+        Route::post('orders/{publicId}/cancel', [MarketplaceSaleController::class, 'cancel'])->middleware('role:manager,admin');
+        Route::post('orders/{publicId}/ship', [MarketplaceSaleController::class, 'ship'])
+            ->middleware(['role:manager,admin', 'throttle:60,1']);
+    });
+
+    // Sourcing (buyer planning)
+    Route::prefix('sourcing')->group(function () {
+        Route::get('plans', [MarketplaceSourcingController::class, 'plans']);
+        Route::post('plans/compute', [MarketplaceSourcingController::class, 'compute'])->middleware('role:manager,admin');
+        Route::get('plans/{publicId}/options', [MarketplaceSourcingController::class, 'options']);
+
+        Route::get('rules', [MarketplaceReplenishmentRuleController::class, 'index'])->middleware('role:manager,admin');
+        Route::post('rules', [MarketplaceReplenishmentRuleController::class, 'store'])->middleware('role:manager,admin');
+        Route::put('rules/{id}', [MarketplaceReplenishmentRuleController::class, 'update'])->middleware('role:manager,admin');
+        Route::delete('rules/{id}', [MarketplaceReplenishmentRuleController::class, 'destroy'])->middleware('role:admin');
+        Route::post('rules/{id}/preview', [MarketplaceReplenishmentRuleController::class, 'preview'])->middleware('role:manager,admin');
+        Route::post('rules/{id}/pause', [MarketplaceReplenishmentRuleController::class, 'pause'])->middleware('role:manager,admin');
+        Route::post('rules/pause-all', [MarketplaceReplenishmentRuleController::class, 'pauseAll'])->middleware('role:admin');
+        Route::get('rules/{id}/runs', [MarketplaceReplenishmentRuleController::class, 'runs'])->middleware('role:manager,admin');
+    });
+
+    // Purchases (buyer orders and receipts)
+    Route::prefix('purchases')->group(function () {
+        Route::get('/', [MarketplacePurchaseController::class, 'index']);
+        Route::post('send', [MarketplacePurchaseController::class, 'send'])->middleware('role:manager,admin');
+        Route::get('{publicId}', [MarketplacePurchaseController::class, 'show']);
+        Route::get('{publicId}/targets', [MarketplacePurchaseController::class, 'targets'])->middleware('role:manager,admin');
+        Route::post('{publicId}/accept-counter', [MarketplacePurchaseController::class, 'acceptCounter'])->middleware('role:manager,admin');
+        Route::post('{publicId}/cancel', [MarketplacePurchaseController::class, 'cancel'])->middleware('role:manager,admin');
+        Route::post('{publicId}/payment', [MarketplacePurchaseController::class, 'payment'])->middleware('role:manager,admin');
+        Route::post('{publicId}/receipts', [MarketplacePurchaseController::class, 'receive'])
+            ->middleware(['role:manager,admin', 'throttle:60,1']);
     });
 
     // Settings

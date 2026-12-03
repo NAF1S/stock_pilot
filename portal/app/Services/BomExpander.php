@@ -160,6 +160,38 @@ class BomExpander
         ];
     }
 
+    /**
+     * Expand a product for an arbitrary quantity, with no Order involved.
+     *
+     * Used by the marketplace to snapshot what a supply order reserves. It runs
+     * the exact same recursion and the same direct-item deduplication as
+     * `expandForOrder()`, so a combo sold through the marketplace consumes the
+     * same components a WooCommerce order would. Keep these two paths identical.
+     *
+     * @return array{rows: list<array<string, mixed>>, cycle_error: bool}
+     */
+    public function expandForQuantity(Product $product, float $quantity): array
+    {
+        // Load the graph the same way expandForOrder() does, so both see the
+        // same relations and a caller cannot accidentally pass a half-loaded model.
+        $product->loadMissing(['bomLines.item', 'bomLines.componentProduct.bomLines.item', 'bomLines.componentProduct.bomLines.componentProduct']);
+
+        $rows = [];
+        $cycle = false;
+
+        $ownedItemIds = $product->bomLines
+            ->filter(fn (BomLine $l) => $l->component_type === 'item' && $l->item_id !== null)
+            ->pluck('item_id')
+            ->map(fn ($v) => (int) $v)
+            ->all();
+
+        // Pseudo order-item id of 0: the merge key only has to be stable within
+        // this one expansion.
+        $this->expandProduct($product, $product->id, 1.0, $quantity, [], $rows, $cycle, 0, $ownedItemIds, true);
+
+        return ['rows' => array_values($rows), 'cycle_error' => $cycle];
+    }
+
     /** Per-unit material cost of a product (item lines + sub-product costs). */
     public function productCost(int $productId): float
     {

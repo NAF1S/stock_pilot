@@ -6,7 +6,14 @@ import { useAuth } from '../lib/auth';
 import { Button, Card, Flash, Input, PageHeader, Select, Switch } from '../components/ui';
 
 interface SettingsData {
-    organization: { name: string; currency: string; timezone: string; low_stock_email: string | null };
+    organization: {
+        name: string;
+        currency: string;
+        timezone: string;
+        low_stock_email: string | null;
+        whatsapp_number: string | null;
+        whatsapp_visibility: string;
+    };
     settings: Record<string, unknown>;
 }
 
@@ -50,7 +57,9 @@ const SECTIONS = [
 export default function Settings() {
     const qc = useQueryClient();
     const { refresh } = useAuth();
-    const [form, setForm] = useState({ name: '', currency: '', timezone: '', low_stock_email: '' });
+    const [form, setForm] = useState({
+        name: '', currency: '', timezone: '', low_stock_email: '', whatsapp_number: '', whatsapp_visibility: 'on_request',
+    });
     const [cooldown, setCooldown] = useState('24');
     const [allowNegative, setAllowNegative] = useState(false);
     const [alertsOn, setAlertsOn] = useState(true);
@@ -71,6 +80,8 @@ export default function Settings() {
             currency: data.organization.currency,
             timezone: data.organization.timezone,
             low_stock_email: data.organization.low_stock_email ?? '',
+            whatsapp_number: data.organization.whatsapp_number ?? '',
+            whatsapp_visibility: data.organization.whatsapp_visibility ?? 'on_request',
         });
         setCooldown(String((data.settings.warning_cooldown_hours as number) ?? 24));
         setAllowNegative(Boolean(data.settings.allow_negative_stock));
@@ -185,6 +196,23 @@ export default function Settings() {
                                 {currencyOptions.map((code) => (
                                     <option key={code} value={code}>{code}</option>
                                 ))}
+                            </Select>
+                            <Input
+                                label="Business WhatsApp (optional)"
+                                hint="Lets other businesses start a chat about your supply listings."
+                                placeholder="+8801712345678"
+                                inputMode="tel"
+                                value={form.whatsapp_number}
+                                onChange={(e) => setForm({ ...form, whatsapp_number: e.target.value })}
+                            />
+                            <Select
+                                label="Who can see it"
+                                value={form.whatsapp_visibility}
+                                onChange={(e) => setForm({ ...form, whatsapp_visibility: e.target.value })}
+                            >
+                                <option value="on_request">Only after I accept a contact request</option>
+                                <option value="public">Everyone on StockPilot</option>
+                                <option value="hidden">Nobody</option>
                             </Select>
                             <Select
                                 label="Timezone"

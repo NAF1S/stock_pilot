@@ -19,6 +19,9 @@ use Illuminate\Database\Eloquent\SoftDeletes;
     'quantity_on_hand',
     'quantity_reserved',
     'low_stock_threshold',
+    'image_url',
+    'image_source',
+    'image_synced_at',
     'is_active',
     'is_discontinued',
 ])]
@@ -37,6 +40,7 @@ class Item extends \Illuminate\Database\Eloquent\Model
             'low_stock_threshold' => 'float',
             'is_active' => 'boolean',
             'is_discontinued' => 'boolean',
+            'image_synced_at' => 'datetime',
         ];
     }
 

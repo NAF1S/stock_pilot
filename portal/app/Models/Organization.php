@@ -15,6 +15,10 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
     'currency',
     'timezone',
     'low_stock_email',
+    'whatsapp_number',
+    'whatsapp_visibility',
+    'whatsapp_verified_at',
+    'is_qa',
     'settings',
 ])]
 class Organization extends \Illuminate\Database\Eloquent\Model
@@ -50,6 +54,8 @@ class Organization extends \Illuminate\Database\Eloquent\Model
      */
     protected $attributes = [
         'status' => self::STATUS_ACTIVE,
+        'whatsapp_visibility' => 'on_request',
+        'is_qa' => false,
     ];
 
     protected function casts(): array
@@ -59,6 +65,8 @@ class Organization extends \Illuminate\Database\Eloquent\Model
             'status_changed_at' => 'datetime',
             'approved_at' => 'datetime',
             'cancelled_at' => 'datetime',
+            'whatsapp_verified_at' => 'datetime',
+            'is_qa' => 'boolean',
         ];
     }
 
@@ -90,6 +98,28 @@ class Organization extends \Illuminate\Database\Eloquent\Model
     public function isActive(): bool
     {
         return $this->status === self::STATUS_ACTIVE;
+    }
+
+    /** Test/QA tenants are excluded from discovery, ranking and business metrics. */
+    public function isQa(): bool
+    {
+        return (bool) $this->is_qa;
+    }
+
+    /**
+     * The WhatsApp number as a normalized value object, or null when unset or
+     * malformed. Read paths never throw on a legacy value.
+     */
+    public function whatsApp(): ?\App\Marketplace\WhatsAppNumber
+    {
+        return \App\Marketplace\WhatsAppNumber::stored($this->whatsapp_number);
+    }
+
+    /** Whether other tenants may see/use this organization's WhatsApp contact. */
+    public function sharesWhatsAppPublicly(): bool
+    {
+        return $this->whatsapp_visibility === \App\Marketplace\States::WHATSAPP_PUBLIC
+            && $this->whatsApp() !== null;
     }
 
     /**

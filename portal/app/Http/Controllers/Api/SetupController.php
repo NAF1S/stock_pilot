@@ -59,7 +59,21 @@ class SetupController extends Controller
             'email' => 'required|email',
             'password' => 'required|string|min:8',
             'currency' => 'required|string|size:3',
+            'whatsapp_number' => 'nullable|string|max:24',
         ]);
+
+        $whatsapp = null;
+
+        if (! empty($data['whatsapp_number'])) {
+            try {
+                $whatsapp = \App\Marketplace\WhatsAppNumber::fromInput($data['whatsapp_number'])?->digits;
+            } catch (\InvalidArgumentException $e) {
+                return response()->json([
+                    'message' => $e->getMessage(),
+                    'errors' => ['whatsapp_number' => [$e->getMessage()]],
+                ], 422);
+            }
+        }
 
         $user = $this->setup->createAdmin(
             $data['name'],
@@ -68,6 +82,10 @@ class SetupController extends Controller
             $data['organization_name'],
             strtoupper($data['currency']),
         );
+
+        if ($whatsapp !== null) {
+            $user->organization?->forceFill(['whatsapp_number' => $whatsapp])->save();
+        }
 
         return response()->json(['ok' => true, 'user' => $user->only(['id', 'name', 'email', 'role'])]);
     }

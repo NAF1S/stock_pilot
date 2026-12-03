@@ -18,6 +18,7 @@ export default function Setup({ onDone }: { onDone: () => void }) {
         email: '',
         password: '',
         currency: 'BDT',
+        whatsapp_number: '',
     });
 
     const connect = async () => {
@@ -174,6 +175,14 @@ export default function Setup({ onDone }: { onDone: () => void }) {
                             placeholder="you@company.com"
                             value={admin.email}
                             onChange={(e) => setAdmin({ ...admin, email: e.target.value })}
+                        />
+                        <Input
+                            label="Business WhatsApp (optional)"
+                            hint="Lets other businesses contact you about supply. Editable later in Settings."
+                            inputMode="tel"
+                            placeholder="+8801712345678"
+                            value={admin.whatsapp_number}
+                            onChange={(e) => setAdmin({ ...admin, whatsapp_number: e.target.value })}
                         />
                         <Input
                             label="Password"

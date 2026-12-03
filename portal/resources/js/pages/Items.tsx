@@ -10,6 +10,7 @@ import {
     Badge, Button, Card, EmptyState, Flash, Input, Modal, PageHeader, Pagination, Select, Switch,
 } from '../components/ui';
 import { DataTable, type Column } from '../components/ui/DataTable';
+import ResourceImage from '../components/ui/ResourceImage';
 import { TableSkeleton } from '../components/ui/States';
 
 interface Item {
@@ -28,6 +29,7 @@ interface Item {
     asset_value: number;
     is_active: boolean;
     is_discontinued?: boolean;
+    image_url?: string | null;
 }
 
 interface Category { id: number; name: string }
@@ -199,12 +201,15 @@ export default function Items() {
             head: 'Component',
             key: true,
             cell: (item) => (
-                <span className="flex min-w-0 flex-col">
-                    <span className="flex items-center gap-2">
-                        <span className="truncate font-medium text-ink">{item.name}</span>
-                        {item.is_discontinued && <Badge tone="red">discontinued</Badge>}
+                <span className="flex min-w-0 items-center gap-2">
+                    <ResourceImage src={item.image_url} alt={item.name} size={36} title={item.name} />
+                    <span className="flex min-w-0 flex-col">
+                        <span className="flex items-center gap-2">
+                            <span className="truncate font-medium text-ink">{item.name}</span>
+                            {item.is_discontinued && <Badge tone="red">discontinued</Badge>}
+                        </span>
+                        {item.sku && <span className="sp-code">{item.sku}</span>}
                     </span>
-                    {item.sku && <span className="sp-code">{item.sku}</span>}
                 </span>
             ),
         },

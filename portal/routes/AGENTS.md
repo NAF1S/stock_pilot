@@ -21,7 +21,17 @@ only starts a session for requests it recognises as stateful). It is guarded by 
 Route areas under `auth:sanctum`: `dashboard`, `users` (admin only), `items`, `categories`,
 `products` (+ `bom`, `cost-summary`, `validate`), `orders` (incl. `bulk`, `recompute`, `reprocess`,
 `reserve`, `confirm`, `release`, `confirm-no-deduct`), `movements` (+ `movements/analytics`),
-`reports/*`, `stores/*`, `settings`, `forecasts/*`.
+`reports/*`, `stores/*`, `settings`, `forecasts/*`, and the supply network below.
+
+### Supply network routes
+
+`marketplace/*` (buyer discovery), `selling/*` (seller offers and inbound orders),
+`sourcing/*` (plans and replenishment rules), `purchases/*` (buyer orders and receipts).
+
+These are cross-tenant by design and are scoped by `MarketplacePartyContext`, not by the
+`organization` global scope. Do not add a tenant `assertSameOrg()` to them, and do not
+"simplify" the `(buyer_org = ? OR seller_org = ?)` predicate: a supply order belongs to two
+organizations and a nonparticipant must get 404, not 403.
 
 ## Authorization
 

@@ -65,3 +65,8 @@ scratch/**/.auth/
 hidehave_spdb.sql
 ec2 keys.pem
 DemandIQ/
+
+# Local VM verification artifacts (isolated sqlite DB + env)
+portal/vmtest.sqlite
+portal/.env.vmtest
+portal/_vm_*.php

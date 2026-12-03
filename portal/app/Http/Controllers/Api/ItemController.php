@@ -279,6 +279,7 @@ class ItemController extends Controller
             'asset_value' => round($item->quantity_on_hand * $item->cost_price, 4),
             'is_active' => $item->is_active,
             'is_discontinued' => (bool) $item->is_discontinued,
+            'image_url' => $item->image_url,
             'created_at' => $item->created_at,
         ];
     }

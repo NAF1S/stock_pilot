@@ -47,6 +47,7 @@ export default function Register() {
         password: '',
         organization_name: '',
         currency: 'BDT',
+        whatsapp_number: '',
     });
     const [error, setError] = useState<string | null>(null);
     const [loading, setLoading] = useState(false);
@@ -71,6 +72,7 @@ export default function Register() {
                 password: form.password,
                 organization_name: form.organization_name,
                 currency: form.currency,
+                whatsapp_number: form.whatsapp_number || undefined,
                 timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
             });
             if (result.pending_approval) {
@@ -190,6 +192,14 @@ export default function Register() {
                                     </option>
                                 ))}
                             </Select>
+                            <Input
+                                label="Business WhatsApp (optional)"
+                                placeholder="+8801712345678"
+                                value={form.whatsapp_number}
+                                onChange={set('whatsapp_number')}
+                                hint="Used only when you sell supply to other businesses. Editable later in Settings."
+                                inputMode="tel"
+                            />
                         </div>
                     </div>
 

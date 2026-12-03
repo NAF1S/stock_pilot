@@ -16,3 +16,11 @@ Schedule::command('warnings:evaluate')->hourly();
 
 // Keep the DB queue drained even if no worker is running.
 Schedule::command('queue:work --once --stop-when-empty')->everyMinute()->withoutOverlapping();
+
+// Guarded supply-network automation. It only does anything when a rule is in
+// `auto` mode, not paused, and the installation-level flag is enabled; every
+// run is recorded with its input snapshot and blocking reasons.
+Schedule::command('marketplace:run-replenishment')->dailyAt('01:15')->withoutOverlapping();
+
+// Refresh cached offer images (additive, read-only on inventory).
+Schedule::command('marketplace:backfill-images --apply')->dailyAt('03:30')->withoutOverlapping();

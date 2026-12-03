@@ -69,6 +69,8 @@ class SettingController extends Controller
                 'currency' => $org?->currency,
                 'timezone' => $org?->timezone,
                 'low_stock_email' => $org?->low_stock_email,
+                'whatsapp_number' => $org?->whatsapp_number,
+                'whatsapp_visibility' => $org?->whatsapp_visibility,
             ],
             'settings' => $this->settings->all($orgId),
         ]);
@@ -87,6 +89,8 @@ class SettingController extends Controller
             'currency' => 'sometimes|string|size:3',
             'timezone' => 'sometimes|string|max:64',
             'low_stock_email' => 'sometimes|nullable|email',
+            'whatsapp_number' => 'sometimes|nullable|string|max:24',
+            'whatsapp_visibility' => 'sometimes|in:public,on_request,hidden',
             'allow_negative_stock' => 'sometimes|boolean',
             'warning_cooldown_hours' => 'sometimes|integer|min:0',
             'status_map' => 'sometimes|array',
@@ -123,10 +127,24 @@ class SettingController extends Controller
             $data['status_map'] = $statusMap;
         }
 
-        $orgFields = array_intersect_key($data, array_flip(['name', 'currency', 'timezone', 'low_stock_email']));
+        $orgFields = array_intersect_key($data, array_flip(['name', 'currency', 'timezone', 'low_stock_email', 'whatsapp_visibility']));
         if (isset($orgFields['currency'])) {
             $orgFields['currency'] = strtoupper($orgFields['currency']);
         }
+
+        // Normalize once through the shared value object so Settings, Selling and
+        // registration cannot store three different formats of the same number.
+        if (array_key_exists('whatsapp_number', $data)) {
+            try {
+                $orgFields['whatsapp_number'] = \App\Marketplace\WhatsAppNumber::fromInput($data['whatsapp_number'])?->digits;
+            } catch (\InvalidArgumentException $e) {
+                return response()->json([
+                    'message' => $e->getMessage(),
+                    'errors' => ['whatsapp_number' => [$e->getMessage()]],
+                ], 422);
+            }
+        }
+
         if (! empty($orgFields)) {
             $org->fill($orgFields)->save();
         }
@@ -144,6 +162,8 @@ class SettingController extends Controller
                 'currency' => $org->currency,
                 'timezone' => $org->timezone,
                 'low_stock_email' => $org->low_stock_email,
+                'whatsapp_number' => $org->whatsapp_number,
+                'whatsapp_visibility' => $org->whatsapp_visibility,
             ],
             'settings' => $this->settings->all($orgId),
         ]);

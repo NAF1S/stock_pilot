@@ -29,9 +29,25 @@ class AuthController extends Controller
             'organization_name' => 'required|string|max:255',
             'currency' => 'nullable|string|max:3',
             'timezone' => 'nullable|string|max:64',
+            'whatsapp_number' => 'nullable|string|max:24',
         ]);
 
-        $user = DB::transaction(function () use ($data) {
+        // Normalize before the transaction so a malformed number is a clean 422
+        // instead of a half-created workspace.
+        $whatsapp = null;
+
+        if (! empty($data['whatsapp_number'])) {
+            try {
+                $whatsapp = \App\Marketplace\WhatsAppNumber::fromInput($data['whatsapp_number'])?->digits;
+            } catch (\InvalidArgumentException $e) {
+                return response()->json([
+                    'message' => $e->getMessage(),
+                    'errors' => ['whatsapp_number' => [$e->getMessage()]],
+                ], 422);
+            }
+        }
+
+        $user = DB::transaction(function () use ($data, $whatsapp) {
             $currency = strtoupper(trim((string) ($data['currency'] ?? 'BDT')));
             if (empty($currency)) {
                 $currency = 'BDT';
@@ -41,6 +57,9 @@ class AuthController extends Controller
                 'name' => $data['organization_name'],
                 'currency' => $currency,
                 'timezone' => $data['timezone'] ?? 'UTC',
+                // Optional at signup; editable later in Settings.
+                'whatsapp_number' => $whatsapp,
+                'whatsapp_visibility' => \App\Marketplace\States::WHATSAPP_ON_REQUEST,
                 // Nothing is usable until a master approves it.
                 'status' => Organization::STATUS_PENDING,
             ]);
