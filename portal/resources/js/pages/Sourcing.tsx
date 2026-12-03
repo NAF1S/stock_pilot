@@ -6,7 +6,7 @@ import ResourceImage from '../components/ui/ResourceImage';
 import WhatsAppContactButton from '../components/marketplace/WhatsAppContactButton';
 import { apiGet, apiPost, errMsg } from '../lib/api';
 import { useAuth } from '../lib/auth';
-import { money, number } from '../lib/format';
+import { money, number, date } from '../lib/format';
 import {
     Badge, Button, Card, EmptyState, Flash, Input, Modal, PageHeader, Pagination, Select, Tabs,
 } from '../components/ui';
@@ -225,9 +225,9 @@ function ReplenishmentTab({
             head: 'Stockout',
             cell: (row) => (
                 <span className="flex flex-col text-xs">
-                    <span className="sp-code text-ink">{row.estimated_stockout_date ?? '—'}</span>
-                    <span className="text-ink-subtle">
-                        {row.days_until_stockout !== null ? `${number(row.days_until_stockout)} days` : 'no burn'}
+                    <span className="sp-code text-ink">{row.estimated_stockout_date ? date(row.estimated_stockout_date) : '—'}</span>
+                    <span className={row.days_until_stockout !== null && row.days_until_stockout <= 0 ? 'text-danger' : 'text-ink-subtle'}>
+                        {runwayLabel(row.days_until_stockout)}
                     </span>
                 </span>
             ),
@@ -237,9 +237,15 @@ function ReplenishmentTab({
             cell: (row) => (
                 <span className="flex flex-col text-xs">
                     <span className="sp-code text-ink">
-                        {row.required_qty !== null ? number(row.required_qty) : '—'} {row.unit ?? ''}
+                        {row.required_qty !== null ? `${quantity(row.required_qty)} ${row.unit ?? ''}`.trim() : '—'}
                     </span>
-                    <span className="text-ink-subtle">{row.order_by_date ? `order by ${row.order_by_date}` : 'not computed'}</span>
+                    <span className="text-ink-subtle">
+                        {row.required_qty === null
+                            ? 'not computed'
+                            : row.order_by_date
+                                ? `order by ${date(row.order_by_date)}`
+                                : 'order now'}
+                    </span>
                 </span>
             ),
         },
@@ -376,9 +382,9 @@ function PlanDetail({ row, currency, onClose }: { row: PlanRow; currency: string
 
                 <div className="grid gap-2 sm:grid-cols-4">
                     <Metric label="Available" value={number(row.current_stock)} />
-                    <Metric label="Daily demand" value={plan ? number(Number(plan.daily_demand ?? 0)) : '—'} />
-                    <Metric label="Need" value={row.required_qty !== null ? `${number(row.required_qty)} ${row.unit ?? ''}` : '—'} />
-                    <Metric label="Order by" value={row.order_by_date ?? '—'} />
+                    <Metric label="Daily demand" value={plan && plan.daily_demand !== null ? quantity(Number(plan.daily_demand)) : '—'} />
+                    <Metric label="Need" value={row.required_qty !== null ? `${quantity(row.required_qty)} ${row.unit ?? ''}`.trim() : '—'} />
+                    <Metric label="Order by" value={row.order_by_date ? date(row.order_by_date) : '—'} />
                 </div>
 
                 <div className="flex flex-wrap items-end gap-2">
@@ -414,7 +420,13 @@ function PlanDetail({ row, currency, onClose }: { row: PlanRow; currency: string
                 ) : options.length === 0 ? (
                     <EmptyState
                         title={compute.data ? 'No supplier can fill this' : 'Compare to see options'}
-                        hint={compute.data ? 'Every matching offer was excluded. The reasons are listed below.' : 'Runs the forecast-aware quantity, then ranks eligible suppliers.'}
+                        hint={
+                            !compute.data
+                                ? 'Runs the forecast-aware quantity, then ranks eligible suppliers.'
+                                : rejected.length > 0
+                                    ? 'Every matching offer was excluded. The reasons are listed below.'
+                                    : 'No other business has published an offer that matches this inventory yet. Publish your own from Selling, or check the Catalog tab.'
+                        }
                         icon={<Store className="size-5" aria-hidden="true" />}
                     />
                 ) : (
@@ -1051,3 +1063,22 @@ function RuleForm({
 }
 
 /* ------------------------------------------------------------- helpers */
+
+/**
+ * Runway wording.
+ *
+ * A negative runway means the stockout date has already passed, so "-144 days"
+ * is nonsense to read. Say "overdue" instead, and keep the magnitude.
+ */
+function runwayLabel(days: number | null): string {
+    if (days === null) return 'no burn recorded';
+    if (days < 0) return `overdue by ${Math.abs(Math.floor(days))} days`;
+    if (days === 0) return 'today';
+    if (days < 1) return 'under a day';
+    return `in ${Math.floor(days)} days`;
+}
+
+/** Units are countable: never render 0.5238 pcs. */
+function quantity(value: number): string {
+    return Number.isInteger(value) ? String(value) : value.toFixed(2).replace(/\.?0+$/, '');
+}
