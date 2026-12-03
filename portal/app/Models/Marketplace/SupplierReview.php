@@ -5,7 +5,18 @@ namespace App\Models\Marketplace;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Model;
 
-#[Fillable(['supply_order_id', 'buyer_organization_id', 'seller_organization_id'])]
+#[Fillable([
+    'supply_order_id',
+    'buyer_organization_id',
+    'seller_organization_id',
+    'rating',
+    'communication_rating',
+    'accuracy_rating',
+    'packaging_rating',
+    'comment',
+    'state',
+    'created_by',
+])]
 class SupplierReview extends Model
 {
     protected $table = 'sp_supplier_reviews';

@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { Check, PackageCheck, ShieldAlert, Sparkles, X } from 'lucide-react';
 import { apiGet, apiPost, errMsg } from '../lib/api';
@@ -358,22 +359,34 @@ export default function Forecasts() {
             align: 'end',
             actions: true,
             cell: (r) => (
-                <Button
-                    size="sm"
-                    variant="ghost"
-                    disabled={discontinuedMutation.isPending}
-                    onClick={(e) => {
-                        e.stopPropagation();
-                        discontinuedMutation.mutate({
-                            entity_type: r.entity_type,
-                            entity_id: r.entity_id,
-                            is_discontinued: true,
-                        });
-                    }}
-                    aria-label={`Exclude ${r.entity_name} as discontinued`}
-                >
-                    Discontinue
-                </Button>
+                <span className="flex items-center justify-end gap-1">
+                    {/* Carry the entity into Sourcing so the buyer lands on the
+                        exact plan instead of re-searching for it. */}
+                    <Link
+                        to={`/app/sourcing?tab=replenishment&entity_type=${r.entity_type}&entity_id=${r.entity_id}`}
+                        onClick={(e) => e.stopPropagation()}
+                        aria-label={`Find supply for ${r.entity_name}`}
+                        className="inline-flex h-8 shrink-0 items-center justify-center border-2 border-field-line bg-surface px-2.5 text-xs font-semibold text-ink transition-colors hover:bg-surface-sunken focus-visible:outline-2 focus-visible:outline-field-line focus-visible:outline-offset-2"
+                    >
+                        Find supply
+                    </Link>
+                    <Button
+                        size="sm"
+                        variant="ghost"
+                        disabled={discontinuedMutation.isPending}
+                        onClick={(e) => {
+                            e.stopPropagation();
+                            discontinuedMutation.mutate({
+                                entity_type: r.entity_type,
+                                entity_id: r.entity_id,
+                                is_discontinued: true,
+                            });
+                        }}
+                        aria-label={`Exclude ${r.entity_name} as discontinued`}
+                    >
+                        Discontinue
+                    </Button>
+                </span>
             ),
         },
     ];

@@ -96,9 +96,10 @@ class SupplierMatcher
         $inTime = $plan['projected_stockout_on'] === null
             || $expectedArrival->lessThanOrEqualTo($plan['projected_stockout_on']);
 
-        if (! $inTime) {
-            $reasons[] = 'arrives_late';
-        }
+        // A late arrival is a WARNING, not a rejection. If an item is already at
+        // zero, every possible arrival is "late" — excluding them all would leave
+        // the buyer with an empty comparison exactly when they most need to buy.
+        // The flag is surfaced and the ranker penalises it.
 
         $shipping = (float) $offer->shipping_charge;
         $landed = round($quantity * (float) $offer->unit_price + $shipping, 4);
@@ -109,7 +110,7 @@ class SupplierMatcher
 
         if (in_array($offer->seller_organization_id, $supplierPriority, true)) {
             // Favorites are a preference, never a silent score boost.
-            $reasons = array_values(array_diff($reasons, ['arrives_late']));
+            $reasons = array_values(array_diff($reasons, []));
         }
 
         $seller = Organization::find($offer->seller_organization_id);

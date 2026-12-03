@@ -87,15 +87,18 @@ class SupplierMatchingTest extends TestCase
         $this->assertContains('over_budget', $options[0]['rejection_reasons']);
     }
 
-    public function test_late_offer_is_flagged_but_still_returned(): void
+    public function test_late_offer_is_flagged_but_still_eligible(): void
     {
         $item = $this->item($this->sellerA, 'Buckle', 500);
         $this->publishedOffer($this->sellerA, $item, ['lead_time_days' => 60]);
 
         $options = app(SupplierMatcher::class)->options($this->basePlan(), $this->buyer->id);
 
+        // A late arrival is a warning: hiding it would leave a buyer with nothing
+        // to compare when every supplier is late.
         $this->assertFalse($options[0]['arrives_in_time']);
-        $this->assertContains('arrives_late', $options[0]['rejection_reasons']);
+        $this->assertTrue($options[0]['eligible']);
+        $this->assertNotContains('arrives_late', $options[0]['rejection_reasons']);
     }
 
     public function test_out_of_stock_offer_is_excluded(): void

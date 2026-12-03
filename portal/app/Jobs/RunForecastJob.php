@@ -54,8 +54,8 @@ class RunForecastJob implements ShouldQueue
                 'token' => $token,
                 'compute_run_id' => $run->id,
                 'organization_id' => $run->organization_id,
-                'store_id' => 1,
-                'periods' => 14,
+                'store_id' => $this->storeId($run->organization_id),
+                'periods' => $this->horizonPeriods($run->organization_id),
                 'engine' => 'auto',
             ]);
         } catch (\Throwable $e) {
@@ -75,6 +75,47 @@ class RunForecastJob implements ShouldQueue
                 'finished_at' => now(),
             ]);
         }
+    }
+
+    /**
+     * The organization's actual store, not a hardcoded 1.
+     *
+     * A multi-store tenant was previously always forecast against store 1, which
+     * silently attributes one store's demand to another.
+     */
+    private function storeId(int $organizationId): int
+    {
+        $store = \App\Models\StoreConnection::withoutGlobalScope('organization')
+            ->where('organization_id', $organizationId)
+            ->orderByDesc('is_active')
+            ->orderBy('id')
+            ->first();
+
+        // Preserve the old behaviour only when the tenant has no store at all.
+        return (int) ($store?->id ?? 1);
+    }
+
+    /**
+     * Forecast far enough ahead for replenishment to act on it.
+     *
+     * A 14-day horizon cannot cover a supplier lead time plus review period plus
+     * target cover, so the sourcing planner would run off the end of the series.
+     * Derive it from the buyer's own rules, clamped to a sane maximum.
+     */
+    private function horizonPeriods(int $organizationId): int
+    {
+        $maxHorizon = (int) config('marketplace.planning.max_horizon_days', 180);
+
+        $rules = \App\Models\Marketplace\ReplenishmentRule::where('organization_id', $organizationId)->get();
+
+        $fromRules = $rules->max(fn ($rule) => (int) $rule->cover_days + (int) $rule->review_period_days) ?? 0;
+
+        $lead = (int) (\App\Models\Marketplace\SupplyOffer::query()
+            ->where('state', \App\Marketplace\States::OFFER_PUBLISHED)
+            ->where('seller_organization_id', '!=', $organizationId)
+            ->max('lead_time_days') ?? 0);
+
+        return max(14, min($maxHorizon, $fromRules + $lead));
     }
 
     public function failed(\Throwable $e): void

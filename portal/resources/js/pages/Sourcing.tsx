@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { AlertTriangle, ArrowRight, Package, Search, Store, Wand2 } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import ResourceImage from '../components/ui/ResourceImage';
 import WhatsAppContactButton from '../components/marketplace/WhatsAppContactButton';
@@ -102,6 +102,12 @@ export default function Sourcing() {
     const [params, setParams] = useSearchParams();
     const tab = (params.get('tab') as Tab) ?? 'replenishment';
 
+    // Deep link from Forecasts: /app/sourcing?tab=replenishment&entity_type=item&entity_id=12
+    // auto-opens the plan inspector for that inventory row once the list loads.
+    const wantedType = params.get('entity_type');
+    const wantedId = params.get('entity_id');
+    const wantedOffer = params.get('offer');
+
     const setTab = (next: Tab) => {
         const copy = new URLSearchParams(params);
         copy.set('tab', next);
@@ -127,8 +133,10 @@ export default function Sourcing() {
                 className="mb-4"
             />
 
-            {tab === 'replenishment' && <ReplenishmentTab currency={currency} />}
-            {tab === 'catalog' && <CatalogTab currency={currency} />}
+            {tab === 'replenishment' && (
+                <ReplenishmentTab currency={currency} focusType={wantedType} focusId={wantedId} />
+            )}
+            {tab === 'catalog' && <CatalogTab currency={currency} focusOffer={wantedOffer} />}
             {tab === 'suppliers' && <SuppliersTab />}
             {tab === 'rules' && <RulesTab currency={currency} />}
         </div>
@@ -137,7 +145,15 @@ export default function Sourcing() {
 
 /* -------------------------------------------------------- replenishment */
 
-function ReplenishmentTab({ currency }: { currency: string }) {
+function ReplenishmentTab({
+    currency,
+    focusType,
+    focusId,
+}: {
+    currency: string;
+    focusType?: string | null;
+    focusId?: string | null;
+}) {
     const qc = useQueryClient();
     const [search, setSearch] = useState('');
     const [risk, setRisk] = useState('');
@@ -160,6 +176,15 @@ function ReplenishmentTab({ currency }: { currency: string }) {
         return list.filter((r) =>
             (r.entity_name ?? '').toLowerCase().includes(term) || (r.entity_sku ?? '').toLowerCase().includes(term));
     }, [data, search]);
+
+    // Honour a deep link from Forecasts once the queue has loaded.
+    useEffect(() => {
+        if (!focusType || !focusId || selected) return;
+        const match = (data?.data ?? []).find(
+            (r) => r.entity_type === focusType && String(r.entity_id) === String(focusId),
+        );
+        if (match) setSelected(match);
+    }, [data, focusType, focusId, selected]);
 
     const compute = useMutation({
         mutationFn: (row: PlanRow) => apiPost('/sourcing/plans/compute', {
@@ -309,6 +334,7 @@ function PlanDetail({ row, currency, onClose }: { row: PlanRow; currency: string
     const [budget, setBudget] = useState('');
     const [error, setError] = useState<string | null>(null);
     const [flash, setFlash] = useState<string | null>(null);
+    const [showRule, setShowRule] = useState(false);
 
     const compute = useMutation({
         mutationFn: () => apiPost<{ plan: Record<string, unknown>; options: OptionRow[]; rejected: Array<Record<string, unknown>> }>(
@@ -363,7 +389,25 @@ function PlanDetail({ row, currency, onClose }: { row: PlanRow; currency: string
                     <Button variant="secondary" loading={compute.isPending} onClick={() => compute.mutate()}>
                         <Wand2 className="size-4" aria-hidden="true" /> Compare supply
                     </Button>
+                    <Button variant="ghost" onClick={() => setShowRule(true)}>
+                        Automate this
+                    </Button>
                 </div>
+
+                {showRule && (
+                    <RuleForm
+                        entityType={row.entity_type}
+                        entityId={row.entity_id}
+                        entityName={row.entity_name ?? `#${row.entity_id}`}
+                        currency={currency}
+                        onClose={() => setShowRule(false)}
+                        onCreated={() => {
+                            setShowRule(false);
+                            setFlash('Rule created. Preview it from the Rules tab before enabling automatic sending.');
+                            qc.invalidateQueries({ queryKey: ['replenishment-rules'] });
+                        }}
+                    />
+                )}
 
                 {compute.isPending ? (
                     <p className="text-sm text-ink-subtle">Comparing suppliers…</p>
@@ -434,12 +478,12 @@ function Metric({ label, value }: { label: string; value: string }) {
 
 /* -------------------------------------------------------------- catalog */
 
-function CatalogTab({ currency }: { currency: string }) {
+function CatalogTab({ currency, focusOffer }: { currency: string; focusOffer?: string | null }) {
     const [search, setSearch] = useState('');
     const [maxPrice, setMaxPrice] = useState('');
     const [lead, setLead] = useState('');
     const [page, setPage] = useState(1);
-    const [openOffer, setOpenOffer] = useState<string | null>(null);
+    const [openOffer, setOpenOffer] = useState<string | null>(focusOffer ?? null);
 
     const { data, isLoading, error, refetch } = useQuery({
         queryKey: ['marketplace-offers', search, maxPrice, lead, page],
@@ -862,6 +906,147 @@ function RulesTab({ currency }: { currency: string }) {
                 </Modal>
             )}
         </div>
+    );
+}
+
+/* ------------------------------------------------------------- rule form */
+
+/**
+ * Create a replenishment rule for one inventory item.
+ *
+ * The default mode is `suggest`, not `auto`: creating a rule should never
+ * silently start spending money. Turning automation on is a separate, deliberate
+ * act, and only an admin may do it.
+ */
+function RuleForm({
+    entityType,
+    entityId,
+    entityName,
+    currency,
+    onClose,
+    onCreated,
+}: {
+    entityType: string;
+    entityId: number;
+    entityName: string;
+    currency: string;
+    onClose: () => void;
+    onCreated: () => void;
+}) {
+    const { user } = useAuth();
+    const isAdmin = user?.role === 'admin';
+    const [error, setError] = useState<string | null>(null);
+    const [form, setForm] = useState({
+        mode: 'suggest',
+        cover_days: '30',
+        review_period_days: '7',
+        service_level: '0.95',
+        max_unit_price: '',
+        max_order_qty: '',
+        max_order_budget: '',
+        max_rolling_spend: '',
+        min_hours_between_requests: '24',
+    });
+
+    const create = useMutation({
+        mutationFn: () => apiPost('/sourcing/rules', {
+            entity_type: entityType,
+            entity_id: entityId,
+            mode: form.mode,
+            cover_days: Number(form.cover_days),
+            review_period_days: Number(form.review_period_days),
+            service_level: Number(form.service_level),
+            max_unit_price: form.max_unit_price ? Number(form.max_unit_price) : null,
+            max_order_qty: form.max_order_qty ? Number(form.max_order_qty) : null,
+            max_order_budget: form.max_order_budget ? Number(form.max_order_budget) : null,
+            max_rolling_spend: form.max_rolling_spend ? Number(form.max_rolling_spend) : null,
+            min_hours_between_requests: Number(form.min_hours_between_requests),
+        }),
+        onSuccess: onCreated,
+        onError: (e) => setError(errMsg(e)),
+    });
+
+    const needsBudgetWarning = form.mode === 'auto' && !form.max_order_budget;
+
+    return (
+        <Modal open onClose={onClose} title={`Replenishment rule — ${entityName}`} wide>
+            <div className="space-y-4">
+                {error && <Flash message={error} tone="red" />}
+
+                <div className="grid gap-3 sm:grid-cols-2">
+                    <label className="flex flex-col gap-1 text-xs text-ink-subtle">
+                        Mode
+                        <Select value={form.mode} onChange={(e) => setForm({ ...form, mode: e.target.value })}>
+                            <option value="suggest">Suggest only (never sends)</option>
+                            <option value="auto" disabled={!isAdmin}>
+                                Auto-send within limits{isAdmin ? '' : ' — admin only'}
+                            </option>
+                        </Select>
+                    </label>
+
+                    <label className="flex flex-col gap-1 text-xs text-ink-subtle">
+                        Minimum hours between requests
+                        <Input inputMode="numeric" value={form.min_hours_between_requests} onChange={(e) => setForm({ ...form, min_hours_between_requests: e.target.value })} />
+                    </label>
+
+                    <label className="flex flex-col gap-1 text-xs text-ink-subtle">
+                        Target cover (days)
+                        <Input inputMode="numeric" value={form.cover_days} onChange={(e) => setForm({ ...form, cover_days: e.target.value })} />
+                    </label>
+
+                    <label className="flex flex-col gap-1 text-xs text-ink-subtle">
+                        Review period (days)
+                        <Input inputMode="numeric" value={form.review_period_days} onChange={(e) => setForm({ ...form, review_period_days: e.target.value })} />
+                    </label>
+
+                    <label className="flex flex-col gap-1 text-xs text-ink-subtle">
+                        Service level
+                        <Select value={form.service_level} onChange={(e) => setForm({ ...form, service_level: e.target.value })}>
+                            <option value="0.90">90% — leaner stock</option>
+                            <option value="0.95">95% — balanced</option>
+                            <option value="0.98">98% — safer</option>
+                            <option value="0.99">99% — most safety stock</option>
+                        </Select>
+                    </label>
+
+                    <label className="flex flex-col gap-1 text-xs text-ink-subtle">
+                        Maximum unit price ({currency})
+                        <Input inputMode="decimal" value={form.max_unit_price} onChange={(e) => setForm({ ...form, max_unit_price: e.target.value })} placeholder="no cap" />
+                    </label>
+
+                    <label className="flex flex-col gap-1 text-xs text-ink-subtle">
+                        Maximum order quantity
+                        <Input inputMode="decimal" value={form.max_order_qty} onChange={(e) => setForm({ ...form, max_order_qty: e.target.value })} placeholder="no cap" />
+                    </label>
+
+                    <label className="flex flex-col gap-1 text-xs text-ink-subtle">
+                        Maximum per-order budget ({currency})
+                        <Input inputMode="decimal" value={form.max_order_budget} onChange={(e) => setForm({ ...form, max_order_budget: e.target.value })} placeholder="no cap" />
+                    </label>
+
+                    <label className="flex flex-col gap-1 text-xs text-ink-subtle">
+                        Rolling spend cap ({currency})
+                        <Input inputMode="decimal" value={form.max_rolling_spend} onChange={(e) => setForm({ ...form, max_rolling_spend: e.target.value })} placeholder="no cap" />
+                    </label>
+                </div>
+
+                {needsBudgetWarning && (
+                    <p className="flex items-start gap-1.5 border-l-2 border-l-figures bg-surface-sunken px-2 py-1.5 text-[11px] text-ink-muted">
+                        <AlertTriangle className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
+                        Auto-send has no order budget. Set one so a bad forecast cannot place an expensive order.
+                    </p>
+                )}
+
+                <p className="text-[11px] text-ink-subtle">
+                    A rule never pays, never accepts a counteroffer, and never marks goods received. Preview it before enabling auto-send.
+                </p>
+
+                <div className="flex justify-end gap-2">
+                    <Button variant="secondary" onClick={onClose}>Cancel</Button>
+                    <Button loading={create.isPending} onClick={() => create.mutate()}>Create rule</Button>
+                </div>
+            </div>
+        </Modal>
     );
 }
 

@@ -116,7 +116,11 @@ class SourcingController extends Controller
             'review_period_days' => $data['review_period_days'] ?? config('marketplace.planning.default_review_days', 7),
             'service_level' => $data['service_level'] ?? config('marketplace.planning.default_service_level', 0.95),
             'budget_cap' => $data['budget_cap'] ?? null,
-            'lead_time_days' => 0,
+            // The horizon must cover supplier lead time. Passing 0 here would make
+            // every offer look "late" and exclude the entire catalogue from the
+            // comparison the buyer just asked for. Use the fastest eligible lead
+            // time; the matcher still judges each offer on its own lead time.
+            'lead_time_days' => $this->shortestLeadTime($orgId),
         ]);
 
         $plan['currency'] = $org->currency;
@@ -140,6 +144,15 @@ class SourcingController extends Controller
             'options' => $need->options()->with([])->get()->map(fn ($option) => $this->optionPayload($option))->values(),
             'rejected' => array_values(array_filter($options, fn ($o) => ! $o['eligible'])),
         ]);
+    }
+
+    /** Fastest declared lead time across discoverable offers for this buyer. */
+    private function shortestLeadTime(int $orgId): int
+    {
+        return (int) (\App\Models\Marketplace\SupplyOffer::query()
+            ->where('state', States::OFFER_PUBLISHED)
+            ->where('seller_organization_id', '!=', $orgId)
+            ->min('lead_time_days') ?? 0);
     }
 
     public function options(Request $request, string $publicId): JsonResponse

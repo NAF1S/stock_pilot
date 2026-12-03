@@ -24,3 +24,8 @@ Schedule::command('marketplace:run-replenishment')->dailyAt('01:15')->withoutOve
 
 // Refresh cached offer images (additive, read-only on inventory).
 Schedule::command('marketplace:backfill-images --apply')->dailyAt('03:30')->withoutOverlapping();
+
+// Deliver supply-network notifications queued in the same transaction as the
+// business change. Sending after commit is what keeps a mail failure from
+// rolling back an accepted order.
+Schedule::command('marketplace:drain-outbox')->everyFiveMinutes()->withoutOverlapping();

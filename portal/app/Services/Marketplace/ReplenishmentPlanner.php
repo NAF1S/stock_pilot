@@ -6,6 +6,7 @@ use App\Marketplace\States;
 use App\Models\DemandForecast;
 use App\Models\Item;
 use App\Models\Marketplace\SupplyOrder;
+use App\Models\Organization;
 use App\Models\Product;
 use App\Models\StockoutRisk;
 use App\Services\ComboStock;
@@ -72,6 +73,9 @@ class ReplenishmentPlanner
             'entity_type' => $entityType,
             'entity_id' => $entityId,
             'entity_name' => $entity->name,
+            // The matcher compares offer currency against this, so the plan must
+            // always carry it. Leaving it to callers caused a hidden coupling.
+            'currency' => (string) (Organization::find($orgId)?->currency ?? 'BDT'),
             'effective_available' => round($available, 4),
             'daily_demand' => $daily !== null ? round($daily, 4) : null,
             'horizon_demand' => $coverageDemand,

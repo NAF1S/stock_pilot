@@ -322,6 +322,10 @@ function OrderDetailModal({ publicId, onClose, onChanged }: { publicId: string; 
                         </details>
                     )}
 
+                    {order.state === 'completed' && !data.events.some((e) => e.action === 'reviewed') && (
+                        <ReviewForm publicId={publicId} onDone={() => { refetch(); onChanged(); }} />
+                    )}
+
                     {receiving && (
                         <ReceiveModal
                             detail={data}
@@ -345,6 +349,65 @@ function Field({ label, value }: { label: string; value: string }) {
         <div className="border border-line bg-surface-sunken px-3 py-2">
             <p className="text-[11px] text-ink-subtle">{label}</p>
             <p className="text-sm font-medium text-ink capitalize">{value}</p>
+        </div>
+    );
+}
+
+/* --------------------------------------------------------------- review */
+
+/**
+ * Review a supplier after the order is completed.
+ *
+ * Shown only on a completed order that has not been reviewed yet: the API
+ * enforces the same rules, so this is affordance, not security.
+ */
+function ReviewForm({ publicId, onDone }: { publicId: string; onDone: () => void }) {
+    const [rating, setRating] = useState('5');
+    const [comment, setComment] = useState('');
+    const [error, setError] = useState<string | null>(null);
+    const [sent, setSent] = useState(false);
+
+    const submit = useMutation({
+        mutationFn: () => apiPost(`/purchases/${publicId}/review`, {
+            rating: Number(rating),
+            comment: comment || undefined,
+        }),
+        onSuccess: () => {
+            setSent(true);
+            onDone();
+        },
+        onError: (e) => setError(errMsg(e)),
+    });
+
+    if (sent) return <Flash message="Thanks — your review is published." tone="green" />;
+
+    return (
+        <div className="border border-line p-3">
+            <h3 className="text-xs font-semibold text-ink-muted">Rate this supplier</h3>
+
+            {error && <Flash message={error} tone="red" />}
+
+            <div className="mt-2 flex flex-wrap items-end gap-2">
+                <label className="flex flex-col gap-1 text-xs text-ink-subtle">
+                    Rating
+                    <Select aria-label="Rating" value={rating} onChange={(e) => setRating(e.target.value)} className="w-28">
+                        <option value="5">5 — excellent</option>
+                        <option value="4">4 — good</option>
+                        <option value="3">3 — okay</option>
+                        <option value="2">2 — poor</option>
+                        <option value="1">1 — bad</option>
+                    </Select>
+                </label>
+
+                <label className="flex min-w-0 flex-1 flex-col gap-1 text-xs text-ink-subtle">
+                    Comment (optional)
+                    <Input value={comment} onChange={(e) => setComment(e.target.value)} placeholder="Delivery, packing, accuracy" />
+                </label>
+
+                <Button loading={submit.isPending} onClick={() => submit.mutate()}>
+                    Publish review
+                </Button>
+            </div>
         </div>
     );
 }

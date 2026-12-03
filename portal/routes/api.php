@@ -9,6 +9,7 @@ use App\Http\Controllers\Api\Marketplace\CatalogController as MarketplaceCatalog
 use App\Http\Controllers\Api\Marketplace\OfferController as MarketplaceOfferController;
 use App\Http\Controllers\Api\Marketplace\PurchaseController as MarketplacePurchaseController;
 use App\Http\Controllers\Api\Marketplace\ReplenishmentRuleController as MarketplaceReplenishmentRuleController;
+use App\Http\Controllers\Api\Marketplace\ReviewController as MarketplaceReviewController;
 use App\Http\Controllers\Api\Marketplace\SaleController as MarketplaceSaleController;
 use App\Http\Controllers\Api\Marketplace\SourcingController as MarketplaceSourcingController;
 use App\Http\Controllers\Api\MovementController;
@@ -235,7 +236,12 @@ Route::middleware(['auth:sanctum', 'org.active'])->group(function () {
         Route::post('{publicId}/payment', [MarketplacePurchaseController::class, 'payment'])->middleware('role:manager,admin');
         Route::post('{publicId}/receipts', [MarketplacePurchaseController::class, 'receive'])
             ->middleware(['role:manager,admin', 'throttle:60,1']);
+        Route::post('{publicId}/review', [MarketplaceReviewController::class, 'store'])
+            ->middleware(['role:manager,admin', 'throttle:10,1']);
     });
+
+    // Supplier reviews (public to the authenticated network)
+    Route::get('marketplace/suppliers/{organizationId}/reviews', [MarketplaceReviewController::class, 'index']);
 
     // Settings
     Route::prefix('settings')->group(function () {

@@ -32,6 +32,19 @@ class ReplenishmentRule extends Model
 {
     protected $table = 'sp_replenishment_rules';
 
+    /**
+     * Default to `suggest`, never `auto`: a rule created without an explicit mode
+     * must not start sending purchase requests.
+     *
+     * @var array<string, mixed>
+     */
+    protected $attributes = [
+        'mode' => \App\Marketplace\States::RULE_SUGGEST,
+        'paused' => false,
+        'allow_fallback_supplier' => false,
+        'require_fresh_forecast' => true,
+    ];
+
     protected function casts(): array
     {
         return [
